@@ -5,7 +5,7 @@ import type { ToolContext, ToolDef, ToolResult } from "./types.js";
 export const omniHumanVideoTool: ToolDef<typeof OmniHumanVideoSchema> = {
   name: "omnihuman_video",
   description:
-    "Animate a portrait, pet, or character from an image and audio using ByteDance OmniHuman 1.5.",
+    "Animate a portrait, pet, or character from an image and audio using ByteDance OmniHuman 1.5 or 2.0 (2.0 takes a one-element image_urls array and optional watermark control).",
   category: "video",
   schema: OmniHumanVideoSchema,
   async run(args, ctx: ToolContext): Promise<ToolResult> {

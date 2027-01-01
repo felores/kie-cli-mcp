@@ -45,7 +45,9 @@ export async function submitJobTask(
     submission.callBackUrl,
   );
   if (response.code !== 200 || !response.data?.taskId) {
-    throw new Error(response.msg || `Failed to create ${submission.model} task`);
+    throw new Error(
+      response.msg || `Failed to create ${submission.model} task`,
+    );
   }
   const taskId = response.data.taskId;
   await ctx.db.createTask({

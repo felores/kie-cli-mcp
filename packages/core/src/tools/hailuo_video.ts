@@ -5,7 +5,7 @@ import type { ToolContext, ToolDef, ToolResult } from "./types.js";
 export const hailuoVideoTool: ToolDef<typeof HailuoVideoSchema> = {
   name: "hailuo_video",
   description:
-    "Generate videos using MiniMax H3 (Hailuo 03) with text-to-video, image-to-video, or multimodal reference-to-video inputs.",
+    "Generate videos using MiniMax H3 (Hailuo 03) with text-to-video, image-to-video, or multimodal reference-to-video inputs, or Hailuo 2.3 image-to-video standard/pro.",
   category: "video",
   schema: HailuoVideoSchema,
   async run(args, ctx: ToolContext): Promise<ToolResult> {
@@ -17,7 +17,9 @@ export const hailuoVideoTool: ToolDef<typeof HailuoVideoSchema> = {
       const response = await ctx.client.generateHailuoVideo(request);
 
       let mode: "text-to-video" | "image-to-video" | "reference-to-video";
-      if (request.imageUrl) {
+      if (request.model && request.model !== "minimax-h3") {
+        mode = "image-to-video";
+      } else if (request.imageUrl) {
         mode = "image-to-video";
       } else if (
         request.referenceImageUrls?.length ||
@@ -50,8 +52,9 @@ export const hailuoVideoTool: ToolDef<typeof HailuoVideoSchema> = {
                 success: true,
                 task_id: response.data?.taskId,
                 mode,
-                message: `MiniMax H3 ${mode} task created successfully`,
+                message: `${request.model && request.model !== "minimax-h3" ? request.model : "MiniMax H3"} ${mode} task created successfully`,
                 parameters: {
+                  model: request.model ?? "minimax-h3",
                   prompt: request.prompt,
                   imageUrl: request.imageUrl,
                   endImageUrl: request.endImageUrl,
@@ -77,11 +80,15 @@ export const hailuoVideoTool: ToolDef<typeof HailuoVideoSchema> = {
     } catch (error) {
       if (error instanceof z.ZodError) {
         return ctx.formatError("hailuo_video", error, {
-          prompt: "Required: video description",
-          duration: "Required: integer video duration from 4 to 15 seconds",
+          model:
+            'Optional: "minimax-h3" (default), "hailuo/2-3-image-to-video-standard", or "hailuo/2-3-image-to-video-pro"',
+          prompt: "Required: video description (max 5000 chars)",
+          duration:
+            "MiniMax H3: integer 4-15 seconds; Hailuo 2.3: 6 or 10 seconds",
           aspectRatio:
             "Text-to-video: required output ratio (21:9, 16:9, 4:3, 1:1, 3:4, or 9:16). Reference-to-video also accepts adaptive.",
-          resolution: "Reference-to-video only: 768p",
+          resolution:
+            "MiniMax H3 reference-to-video: 768p; Hailuo 2.3: 768P or 1080P",
           imageUrl: "Image-to-video: first-frame image URL",
           endImageUrl:
             "Image-to-video: optional last-frame image URL (requires imageUrl)",

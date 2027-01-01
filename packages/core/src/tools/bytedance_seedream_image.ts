@@ -7,7 +7,7 @@ export const bytedanceSeedreamImageTool: ToolDef<
 > = {
   name: "bytedance_seedream_image",
   description:
-    "Generate, edit, or decompose images into layers using Seedream 5 Pro or Flash. image_urls selects editing; image_url selects layer decomposition. Older versions are removed.",
+    "Generate, edit, or decompose images into layers with Seedream 5 Pro, 5 Flash, 5.5, or 4.5. image_urls selects editing; image_url selects layer decomposition (5 Pro, 5 Flash, 5.5).",
   category: "image",
   schema: ByteDanceSeedreamImageSchema,
   async run(args, ctx: ToolContext): Promise<ToolResult> {
@@ -92,9 +92,15 @@ export const bytedanceSeedreamImageTool: ToolDef<
           image_urls:
             "Optional: Array of image URLs for editing mode (1-10 images)",
           image_url: "Layer decomposition: single source image URL",
-          version: "5-pro (default) or 5-flash",
-          quality: "Pro generation/edit only: basic (1K) or high (2K)",
-          size: "Flash: 1K/1.5K/2K; layers also accept auto",
+          version:
+            "5-pro (default), 5-flash, 5-5 (Seedream 5.5), or 4-5 (Seedream 4.5)",
+          quality: "5-pro and 4-5 generation/edit: basic or high",
+          size: "5-5: 1K/1.5K/2K/3K; 5-flash: 1K/1.5K/2K; layers accept auto",
+          background: "5-5 only: auto, transparent, or opaque",
+          max_images:
+            "5-5 layer decomposition only: maximum output images (1-30)",
+          text_recognition:
+            "5-5 layer decomposition only: recognize text in layers",
           callBackUrl:
             "Optional: URL for task completion notifications (uses KIE_AI_CALLBACK_URL env var if not provided)",
         });
@@ -104,8 +110,9 @@ export const bytedanceSeedreamImageTool: ToolDef<
         prompt:
           "Generation/edit prompt: 3-5000 characters; optional for layers",
         image_urls:
-          "Optional: Array of image URLs for editing mode (1-10 images)",
+          "Optional: Array of image URLs for editing mode (1-10 images; up to 14 on 4.5)",
         image_url: "Layer decomposition: single source image URL",
+        version: "5-pro, 5-flash, 5-5, or 4-5",
         callBackUrl:
           "Optional: URL for task completion notifications (uses KIE_AI_CALLBACK_URL env var if not provided)",
       });

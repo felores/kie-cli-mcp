@@ -5,7 +5,7 @@ import type { ToolContext, ToolDef, ToolResult } from "./types.js";
 export const gptImageTool: ToolDef<typeof GptImage2Schema> = {
   name: "gpt_image",
   description:
-    "Generate and edit images using GPT Image 2.5 Flare or Sunburst with up to 16 references, 1K/2K/4K output, and background control. The old `gpt_image_2` name is retired.",
+    "Generate and edit images using GPT Image 2.5 or 2.6 (Flare, Sunburst, or 2.6 Economy) with up to 16 references, 1K/2K/4K output, background control, and 2.6 animation, compression, and SVG options. The old `gpt_image_2` name is retired.",
   category: "image",
   schema: GptImage2Schema,
   async run(args, ctx: ToolContext): Promise<ToolResult> {
@@ -34,9 +34,10 @@ export const gptImageTool: ToolDef<typeof GptImage2Schema> = {
                 {
                   success: true,
                   task_id: response.data.taskId,
-                  message: `GPT Image 2.5 ${request.model ?? "flare"} ${mode} task created successfully`,
+                  message: `GPT Image ${request.version ?? "2.5"} ${request.model ?? "flare"} ${mode} task created successfully`,
                   parameters: {
                     mode,
+                    version: request.version ?? "2.5",
                     model: request.model ?? "flare",
                     background: request.background,
                     prompt:
@@ -60,7 +61,10 @@ export const gptImageTool: ToolDef<typeof GptImage2Schema> = {
           ],
         };
       } else {
-        throw new Error(response.msg || "Failed to create GPT Image 2.5 task");
+        throw new Error(
+          response.msg ||
+            `Failed to create GPT Image ${request.version ?? "2.5"} task`,
+        );
       }
     } catch (error) {
       if (error instanceof z.ZodError) {
@@ -71,7 +75,8 @@ export const gptImageTool: ToolDef<typeof GptImage2Schema> = {
             "Optional: Array of up to 16 image URLs for image-to-image mode",
           aspect_ratio:
             "Optional: supported aspect ratio; 27:16, 16:27, 9:8 and 8:9 are 1K-only",
-          model: "flare (default) or sunburst",
+          version: 'Optional: "2.5" (default) or "2.6"',
+          model: "flare (default), sunburst, or economy (2.6 only)",
           resolution: "Optional: 1K, 2K, 4K (default: 1K)",
         });
       }

@@ -971,10 +971,10 @@ describe("KIE OpenAI video contract", () => {
         model: "kie-veo3-video",
         prompt: "A cinematic test shot",
         size: "1280x720",
-        preset: "veo3_fast",
+        preset: "veo3_lite",
       },
-      providerPath: "/veo/generate",
-      expectedModel: "veo3_fast",
+      providerPath: "/jobs/createTask",
+      expectedModel: "veo-3-1",
     },
     {
       model: "kie-wan-3-0-video",
@@ -1704,15 +1704,6 @@ describe("KIE OpenAI video contract", () => {
         url.startsWith(`${providerBaseUrl}/jobs/recordInfo`) ||
         url.startsWith(`${providerBaseUrl}/veo/record-info`)
       ) {
-        if (fixture.model === "kie-veo3-video") {
-          return jsonResponse({
-            code: 200,
-            data: {
-              successFlag: 1,
-              resultUrls: JSON.stringify([`https://cdn.example/${taskId}.mp4`]),
-            },
-          });
-        }
         return jsonResponse({
           code: 200,
           data: {

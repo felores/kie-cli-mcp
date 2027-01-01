@@ -1,4 +1,5 @@
 import { validatePublicHttpUrl } from "./media-validation.js";
+import { compactInput } from "./tools/job-submit.js";
 import type {
   ByteDanceSeedanceVideoRequest,
   ByteDanceSeedreamImageRequest,
@@ -27,7 +28,10 @@ import type {
   SunoGenerateRequest,
   TaskResponse,
   TopazUpscaleImageRequest,
+  Veo3ExtendVideoRequest,
   Veo3GenerateRequest,
+  Veo3Get4kVideoRequest,
+  Veo3Get1080pVideoRequest,
   WanAnimateRequest,
   WanImageRequest,
   WanVideoRequest,
@@ -407,45 +411,73 @@ export class KieAiClient {
   async generateNanoBananaImage(
     request: NanoBananaImageRequest,
   ): Promise<KieAiResponse<ImageResponse>> {
-    // Smart mode detection based on parameters
+    const operation = request.operation ?? "generate";
+    if (operation !== "generate") {
+      const input: Record<string, unknown> = {
+        image_url: request.image_url,
+      };
+      if (operation === "layer-decomposition") {
+        if (request.prompt !== undefined) input.prompt = request.prompt;
+        if (request.resolution !== undefined)
+          input.resolution = request.resolution;
+        if (request.aspect_ratio !== undefined)
+          input.aspect_ratio = request.aspect_ratio;
+        if (request.num_layers !== undefined)
+          input.num_layers = request.num_layers;
+        if (request.layer_prompts !== undefined)
+          input.layer_prompts = request.layer_prompts;
+      } else if (operation === "segment") {
+        if (request.objects !== undefined) input.objects = request.objects;
+        if (request.marked_image_url !== undefined)
+          input.marked_image_url = request.marked_image_url;
+        if (request.placement !== undefined)
+          input.placement = request.placement;
+        if (request.resolution !== undefined)
+          input.resolution = request.resolution;
+        if (request.prompt !== undefined) input.prompt = request.prompt;
+      } else {
+        input.resolution = request.resolution ?? "2K";
+        if (request.output_format !== undefined)
+          input.output_format = request.output_format;
+      }
+      return this.makeRequest<ImageResponse>("/jobs/createTask", "POST", {
+        model: `nano-banana-3-${operation}`,
+        input,
+        callBackUrl: this.callbackUrl(request.callBackUrl),
+      });
+    }
+
     const hasImageInput =
       !!request.image_input && request.image_input.length > 0;
-
-    const isLite = request.model === "nano-banana-2-lite";
-    const input: any = {
+    const model = request.model || "nano-banana-2";
+    const isLite = model === "nano-banana-2-lite";
+    const isNanoBanana3 = model === "nano-banana-3";
+    const input: Record<string, unknown> = {
       prompt: request.prompt,
-      ...(request.aspect_ratio && { aspect_ratio: request.aspect_ratio }),
+      aspect_ratio: request.aspect_ratio ?? (isNanoBanana3 ? "auto" : "1:1"),
     };
 
     if (isLite) {
-      if (request.image_input && request.image_input.length > 10) {
-        throw new Error(
-          "Nano Banana 2 Lite supports at most 10 reference images",
-        );
-      }
       input.image_urls = request.image_input || [];
     } else {
-      if (hasImageInput) {
-        input.image_input = request.image_input;
-      } else {
-        input.image_input = [];
-      }
-      if (request.output_format) input.output_format = request.output_format;
-      if (request.resolution) input.resolution = request.resolution;
+      input.image_input = hasImageInput ? request.image_input : [];
+      input.output_format = request.output_format ?? "png";
+      input.resolution = request.resolution ?? "1K";
       if (request.google_search) input.google_search = true;
+      if (isNanoBanana3) {
+        if (request.background !== undefined)
+          input.background = request.background;
+        if (request.video_url !== undefined)
+          input.video_url = request.video_url;
+        if (request.mask_url !== undefined) input.mask_url = request.mask_url;
+      }
     }
 
-    const jobRequest = {
-      model: request.model || "nano-banana-2",
+    return this.makeRequest<ImageResponse>("/jobs/createTask", "POST", {
+      model,
       input,
       callBackUrl: this.callbackUrl(request.callBackUrl),
-    };
-
-    return this.makeRequest<ImageResponse>(
-      "/jobs/createTask",
-      "POST",
-      jobRequest,
-    );
+    });
   }
 
   /**
@@ -467,7 +499,76 @@ export class KieAiClient {
   async generateVeo3Video(
     request: Veo3GenerateRequest,
   ): Promise<KieAiResponse<TaskResponse>> {
-    return this.makeRequest<TaskResponse>("/veo/generate", "POST", request);
+    const generationType =
+      request.generationType ??
+      (request.imageUrls?.length === 3
+        ? "REFERENCE_2_VIDEO"
+        : request.imageUrls?.length
+          ? "FIRST_AND_LAST_FRAMES_2_VIDEO"
+          : "TEXT_2_VIDEO");
+    return this.createMediaJob(
+      "veo-3-1",
+      {
+        prompt: request.prompt,
+        model: request.model ?? "veo3_lite",
+        generation_type: generationType,
+        ...(request.imageUrls?.length ? { image_urls: request.imageUrls } : {}),
+        aspect_ratio: request.aspectRatio ?? "16:9",
+        resolution: request.resolution ?? "720p",
+        duration: request.duration ?? 8,
+        ...(request.watermark !== undefined
+          ? { watermark: request.watermark }
+          : {}),
+        ...(request.enableTranslation !== undefined
+          ? { enable_translation: request.enableTranslation }
+          : {}),
+      },
+      request.callBackUrl,
+    );
+  }
+
+  async upgradeVeo1080pVideo(
+    request: Veo3Get1080pVideoRequest,
+  ): Promise<KieAiResponse<TaskResponse>> {
+    return this.createMediaJob(
+      "veo/get-1080p-video",
+      {
+        taskId: request.task_id,
+        ...(request.index !== undefined ? { index: request.index } : {}),
+      },
+      request.callBackUrl,
+    );
+  }
+
+  async upgradeVeo4kVideo(
+    request: Veo3Get4kVideoRequest,
+  ): Promise<KieAiResponse<TaskResponse>> {
+    return this.createMediaJob(
+      "veo/get-4k-video",
+      {
+        taskId: request.task_id,
+        ...(request.index !== undefined ? { index: request.index } : {}),
+      },
+      request.callBackUrl,
+    );
+  }
+
+  async extendVeo3Video(
+    request: Veo3ExtendVideoRequest,
+  ): Promise<KieAiResponse<TaskResponse>> {
+    return this.createMediaJob(
+      "veo/extend",
+      {
+        task_id: request.task_id,
+        prompt: request.prompt,
+        model: request.model ?? "lite",
+        ...(request.seeds !== undefined ? { seeds: request.seeds } : {}),
+        ...(request.watermark !== undefined
+          ? { watermark: request.watermark }
+          : {}),
+      },
+      request.callBackUrl,
+    );
   }
 
   async getTaskStatus(
@@ -509,7 +610,8 @@ export class KieAiClient {
       apiType === "gemini-omni-video" ||
       apiType === "gpt-image-2" ||
       apiType === "z-image" ||
-      apiType === "grok-imagine"
+      apiType === "grok-imagine" ||
+      apiType === "veo-3-1"
     ) {
       return this.makeRequest<any>(`/jobs/recordInfo?taskId=${taskId}`, "GET");
     } else if (apiType === "runway-aleph-video") {
@@ -579,6 +681,7 @@ export class KieAiClient {
       audioWeight,
       personaId,
       personaModel,
+      maxMode,
       ...fields
     } = request;
     const jobRequest = {
@@ -596,6 +699,7 @@ export class KieAiClient {
         ...(audioWeight !== undefined && { audio_weight: audioWeight }),
         ...(personaId !== undefined && { persona_id: personaId }),
         ...(personaModel !== undefined && { persona_model: personaModel }),
+        ...(maxMode !== undefined && { max_mode: maxMode }),
       },
       callBackUrl: this.callbackUrl(callBackUrl),
     };
@@ -609,45 +713,72 @@ export class KieAiClient {
   async generateElevenLabsTTS(
     request: ElevenLabsTTSRequest,
   ): Promise<KieAiResponse<TaskResponse>> {
-    // Determine model based on request parameter (default: turbo)
-    const model =
-      request.model === "multilingual"
+    const variant = request.model ?? "turbo";
+    const resolveVoice = (voice?: string) =>
+      voice
+        ? (ELEVENLABS_VOICE_ALIASES[voice] ?? voice)
+        : ELEVENLABS_DEFAULT_VOICE_ID;
+    const modelId =
+      variant === "multilingual"
         ? "elevenlabs/text-to-speech-multilingual-v2"
-        : "elevenlabs/text-to-speech-turbo-2-5";
+        : variant === "v4"
+          ? "elevenlabs/text-to-speech-v4"
+          : variant === "v4-turbo"
+            ? "elevenlabs/text-to-speech-v4-turbo"
+            : variant === "v3-dialogue"
+              ? "elevenlabs/text-to-dialogue-v3"
+              : "elevenlabs/text-to-speech-turbo-2-5";
 
-    const input: any = {
-      text: request.text,
-      voice:
-        ELEVENLABS_VOICE_ALIASES[request.voice ?? ""] ??
-        request.voice ??
-        ELEVENLABS_DEFAULT_VOICE_ID,
-      stability: request.stability || 0.5,
-      similarity_boost: request.similarity_boost || 0.75,
-      style: request.style || 0,
-      speed: request.speed || 1,
-      timestamps: request.timestamps || false,
-    };
-
-    // Add model-specific parameters
-    if (request.model === "multilingual") {
-      input.previous_text = request.previous_text || "";
-      input.next_text = request.next_text || "";
+    let input: Record<string, unknown>;
+    if (variant === "v3-dialogue") {
+      input = {
+        dialogue: request.dialogue?.map((item) => ({
+          text: item.text,
+          voice: resolveVoice(item.voice),
+        })),
+        stability: request.stability ?? 0.5,
+        ...(request.language_code
+          ? { language_code: request.language_code }
+          : {}),
+      };
+    } else if (variant === "v4" || variant === "v4-turbo") {
+      input = {};
+      if (request.dialogue?.length) {
+        input.dialogue = request.dialogue.map((item) => ({
+          text: item.text,
+          voice: resolveVoice(item.voice),
+        }));
+      } else {
+        input.text = request.text;
+        input.voice = resolveVoice(request.voice);
+      }
+      input.stability = request.stability ?? 0.5;
+      input.similarity_boost = request.similarity_boost ?? 0.75;
+      if (request.language_code) input.language_code = request.language_code;
+      if (request.audio_effects) input.audio_effects = request.audio_effects;
     } else {
-      // Turbo model uses language_code
-      input.language_code = request.language_code || "";
+      input = {
+        text: request.text,
+        voice: resolveVoice(request.voice),
+        stability: request.stability ?? 0.5,
+        similarity_boost: request.similarity_boost ?? 0.75,
+        style: request.style ?? 0,
+        speed: request.speed ?? 1,
+        timestamps: request.timestamps ?? false,
+      };
+      if (variant === "multilingual") {
+        input.previous_text = request.previous_text ?? "";
+        input.next_text = request.next_text ?? "";
+      } else {
+        input.language_code = request.language_code ?? "";
+      }
     }
 
-    const jobRequest = {
-      model,
+    return this.makeRequest<TaskResponse>("/jobs/createTask", "POST", {
+      model: modelId,
       input,
       callBackUrl: this.callbackUrl(request.callBackUrl),
-    };
-
-    return this.makeRequest<TaskResponse>(
-      "/jobs/createTask",
-      "POST",
-      jobRequest,
-    );
+    });
   }
 
   async generateElevenLabsSoundEffects(
@@ -790,45 +921,77 @@ export class KieAiClient {
     request: ByteDanceSeedreamImageRequest,
   ): Promise<KieAiResponse<TaskResponse>> {
     request = ByteDanceSeedreamImageSchema.parse(request);
+    const version = request.version ?? "5-pro";
     const layers =
       request.operation === "layer-decomposition" || Boolean(request.image_url);
     const mode = layers
       ? "layer-decomposition"
       : request.image_urls?.length
-        ? "image-to-image"
+        ? version === "4-5"
+          ? "edit"
+          : "image-to-image"
         : "text-to-image";
-    const model = `seedream/${request.version ?? "5-pro"}-${mode}`;
+    const model = `seedream/${version}-${mode}`;
     const input: Record<string, unknown> = {};
     if (request.prompt !== undefined) input.prompt = request.prompt;
-    input.output_format = request.output_format ?? (layers ? "jpeg" : "png");
     if (layers) {
       input.image_url = request.image_url;
       input.size = request.size ?? "auto";
+      if (version === "5-5") {
+        input.output_format = request.output_format ?? "png";
+        if (request.max_images !== undefined)
+          input.max_images = request.max_images;
+        if (request.text_recognition !== undefined)
+          input.text_recognition = request.text_recognition;
+        if (request.nsfw_checker !== undefined)
+          input.nsfw_checker = request.nsfw_checker;
+      } else {
+        input.output_format = request.output_format ?? "jpeg";
+      }
     } else {
       input.aspect_ratio = request.aspect_ratio ?? "1:1";
-      if (request.version === "5-flash") input.size = request.size ?? "1K";
-      else input.quality = request.quality ?? "basic";
+      if (version === "4-5") {
+        input.quality = request.quality ?? "basic";
+      } else if (version === "5-5") {
+        input.output_format = request.output_format ?? "png";
+        input.size = request.size ?? "2K";
+        if (request.background !== undefined)
+          input.background = request.background;
+      } else if (version === "5-flash") {
+        input.output_format = request.output_format ?? "png";
+        input.size = request.size ?? "1K";
+      } else {
+        input.output_format = request.output_format ?? "png";
+        input.quality = request.quality ?? "basic";
+      }
       if (request.image_urls) input.image_urls = request.image_urls;
       if (request.nsfw_checker !== undefined)
         input.nsfw_checker = request.nsfw_checker;
     }
 
-    const jobRequest = {
+    return this.makeRequest<TaskResponse>("/jobs/createTask", "POST", {
       model,
       input,
       callBackUrl: this.callbackUrl(request.callBackUrl),
-    };
-
-    return this.makeRequest<TaskResponse>(
-      "/jobs/createTask",
-      "POST",
-      jobRequest,
-    );
+    });
   }
 
   async generateOmniHumanVideo(
     request: OmniHumanVideoRequest,
   ): Promise<KieAiResponse<TaskResponse>> {
+    const version = request.version ?? "1-5";
+    if (version === "2-0") {
+      return this.makeRequest<TaskResponse>("/jobs/createTask", "POST", {
+        model: "omnihuman-2-0",
+        input: {
+          image_urls: request.image_urls,
+          audio_url: request.audio_url,
+          ...(request.prompt ? { prompt: request.prompt } : {}),
+          enable_watermark: request.enable_watermark ?? true,
+        },
+        callBackUrl: this.callbackUrl(request.callBackUrl),
+      });
+    }
     const input: Record<string, unknown> = {
       image_url: request.image_url,
       audio_url: request.audio_url,
@@ -871,21 +1034,41 @@ export class KieAiClient {
         }),
       });
     }
-    const input: Record<string, unknown> = { prompt: request.prompt };
-    for (const key of [
-      "image_urls",
-      "audio_ids",
-      "video_list",
-      "character_ids",
-      "duration",
-      "aspect_ratio",
-      "resolution",
-      "seed",
-    ] as const) {
-      if (request[key] !== undefined) input[key] = request[key];
+    if (request.operation === "extend") {
+      return this.makeRequest<TaskResponse>("/jobs/createTask", "POST", {
+        model: "google/gemini-omni-flash-1-2-extend",
+        input: compactInput({
+          task_id: request.task_id,
+          prompt: request.prompt,
+          duration: Number(request.duration),
+          image_urls: request.image_urls,
+        }),
+        callBackUrl: this.callbackUrl(request.callBackUrl),
+      });
     }
-    return this.makeRequest("/jobs/createTask", "POST", {
-      model: "gemini-omni-video",
+
+    const model = request.model ?? "gemini-omni-video";
+    const is12 = model === "google/gemini-omni-flash-1-2";
+    const input = compactInput({
+      prompt: request.prompt,
+      image_urls: request.image_urls,
+      first_frame_url: request.first_frame_url,
+      last_frame_url: request.last_frame_url,
+      audio_ids: request.audio_ids,
+      video_list: request.video_list,
+      character_ids: request.character_ids,
+      duration:
+        request.duration === undefined
+          ? undefined
+          : is12
+            ? Number(request.duration)
+            : String(request.duration),
+      aspect_ratio: request.aspect_ratio,
+      resolution: request.resolution,
+      ...(is12 ? { seeds: request.seeds } : { seed: request.seed }),
+    });
+    return this.makeRequest<TaskResponse>("/jobs/createTask", "POST", {
+      model,
       input,
       callBackUrl: this.callbackUrl(request.callBackUrl),
     });
@@ -895,23 +1078,66 @@ export class KieAiClient {
     request: QwenImageRequest,
   ): Promise<KieAiResponse<TaskResponse>> {
     request = QwenImageSchema.parse(request);
-    const { model: variant, callBackUrl, ...input } = request;
+    const variant = request.model ?? "qwen3";
     const mode = request.image_urls?.length
       ? "image-to-image"
       : "text-to-image";
-    const model = `qwen3/${variant === "qwen3-pro" ? "pro-" : ""}${mode}`;
+    let model: string;
+    let input: Record<string, unknown>;
 
-    const jobRequest = {
+    if (variant === "qwen3-5") {
+      model = `qwen3-5/${mode}`;
+      input = compactInput({
+        prompt: request.prompt,
+        image_urls: request.image_urls,
+        resolution: request.resolution,
+        image_size: request.image_size,
+        width: request.width,
+        height: request.height,
+        n: request.n,
+        prompt_extend: request.prompt_extend,
+        prompt_extend_mode: request.prompt_extend_mode,
+        enable_thinking: request.enable_thinking,
+        consistent_edit: request.consistent_edit,
+        force_rgba: request.force_rgba,
+        watermark: request.watermark,
+        seed: request.seed,
+        nsfw_checker: request.nsfw_checker,
+      });
+    } else if (variant === "qwen2-1") {
+      model = `qwen2-1/${mode}`;
+      input = compactInput({
+        prompt: request.prompt,
+        image_urls: request.image_urls,
+        mask_url: request.mask_url,
+        aspect_ratio: request.image_size,
+        resolution: request.resolution,
+        background: request.background,
+        output_format: request.output_format ?? "png",
+        enhance_prompt: request.enhance_prompt,
+        seed: request.seed,
+        nsfw_checker: request.nsfw_checker,
+      });
+    } else {
+      model = `qwen3/${variant === "qwen3-pro" ? "pro-" : ""}${mode}`;
+      input = compactInput({
+        prompt: request.prompt,
+        image_urls: request.image_urls,
+        resolution: request.resolution,
+        image_size: request.image_size,
+        output_format: request.output_format ?? "png",
+        prompt_extend: request.prompt_extend,
+        nsfw_checker: request.nsfw_checker,
+        negative_prompt: request.negative_prompt,
+        seed: request.seed,
+      });
+    }
+
+    return this.makeRequest<TaskResponse>("/jobs/createTask", "POST", {
       model,
       input,
-      callBackUrl: this.callbackUrl(callBackUrl),
-    };
-
-    return this.makeRequest<TaskResponse>(
-      "/jobs/createTask",
-      "POST",
-      jobRequest,
-    );
+      callBackUrl: this.callbackUrl(request.callBackUrl),
+    });
   }
 
   async generateMidjourney(
@@ -1006,8 +1232,14 @@ export class KieAiClient {
     request: GptImage2Request,
   ): Promise<KieAiResponse<TaskResponse>> {
     request = GptImage2Schema.parse(request);
+    const version = request.version ?? "2.5";
+    const variant = request.model ?? "flare";
     const hasInputUrls = request.input_urls && request.input_urls.length > 0;
-    const model = `gpt-image-2-5-${request.model ?? "flare"}-${hasInputUrls ? "image-to-image" : "text-to-image"}`;
+    const mode = hasInputUrls ? "image-to-image" : "text-to-image";
+    const model =
+      version === "2.6"
+        ? `gpt-image-2-6/${variant}-${mode}`
+        : `gpt-image-2-5-${variant}-${mode}`;
 
     const input: Record<string, unknown> = {
       prompt: request.prompt,
@@ -1015,19 +1247,34 @@ export class KieAiClient {
     if (hasInputUrls) input.input_urls = request.input_urls;
     if (request.aspect_ratio) input.aspect_ratio = request.aspect_ratio;
     if (request.resolution) input.resolution = request.resolution;
+    else if (!(version === "2.6" && variant === "economy"))
+      input.resolution = "1K";
     if (request.background) input.background = request.background;
 
-    const jobRequest = {
+    if (version === "2.6") {
+      if (request.quality !== undefined) input.quality = request.quality;
+      if (request.output_format !== undefined)
+        input.output_format = request.output_format;
+      if (request.complexity !== undefined)
+        input.complexity = request.complexity;
+      if (request.moderation !== undefined)
+        input.moderation = request.moderation;
+      if (request.output_compression !== undefined)
+        input.output_compression = request.output_compression;
+      if (request.size !== undefined) input.size = request.size;
+      if (request.frame_count !== undefined)
+        input.frame_count = request.frame_count;
+      if (request.frame_duration_ms !== undefined)
+        input.frame_duration_ms = request.frame_duration_ms;
+      if (request.svg !== undefined) input.svg = request.svg;
+      if (request.mask_url !== undefined) input.mask_url = request.mask_url;
+    }
+
+    return this.makeRequest<TaskResponse>("/jobs/createTask", "POST", {
       model,
       input,
       callBackUrl: this.callbackUrl(request.callBackUrl),
-    };
-
-    return this.makeRequest<TaskResponse>(
-      "/jobs/createTask",
-      "POST",
-      jobRequest,
-    );
+    });
   }
 
   async generateHappyHorseVideo(
@@ -1142,17 +1389,6 @@ export class KieAiClient {
     );
   }
 
-  async getVeo1080pVideo(
-    taskId: string,
-    index?: number,
-  ): Promise<KieAiResponse<any>> {
-    const params = new URLSearchParams({ taskId });
-    if (index !== undefined) {
-      params.append("index", index.toString());
-    }
-    return this.makeRequest<any>(`/veo/get-1080p-video?${params}`, "GET");
-  }
-
   async generateKlingVideo(
     request: KlingVideoRequest,
   ): Promise<KieAiResponse<TaskResponse>> {
@@ -1199,6 +1435,22 @@ export class KieAiClient {
   async generateHailuoVideo(
     request: HailuoVideoRequest,
   ): Promise<KieAiResponse<TaskResponse>> {
+    const modelChoice = request.model ?? "minimax-h3";
+    if (modelChoice !== "minimax-h3") {
+      return this.makeRequest<TaskResponse>("/jobs/createTask", "POST", {
+        model: modelChoice,
+        input: {
+          prompt: request.prompt,
+          image_url: request.imageUrl,
+          duration: String(request.duration),
+          resolution: request.resolution,
+          ...(request.nsfw_checker !== undefined
+            ? { nsfw_checker: request.nsfw_checker }
+            : {}),
+        },
+        callBackUrl: this.callbackUrl(request.callBackUrl),
+      });
+    }
     const hasReferenceInputs = Boolean(
       request.referenceImageUrls?.length ||
         request.referenceVideoUrls?.length ||
@@ -1414,6 +1666,41 @@ export class KieAiClient {
           prompt: request.prompt,
           aspect_ratio: request.aspect_ratio || "1:1",
         };
+        break;
+
+      case "video-1.5-preview":
+        model = "grok-imagine-video-1-5-preview";
+        input = compactInput({
+          prompt: request.prompt,
+          image_urls: request.image_urls,
+          first_frame_url: request.first_frame_url,
+          last_frame_url: request.last_frame_url,
+          loop_url: request.loop_url,
+          keyframes: request.keyframes,
+          aspect_ratio: request.aspect_ratio,
+          resolution: request.resolution,
+          duration: request.duration,
+          enable_audio: request.enable_audio,
+          nsfw_checker: request.nsfw_checker,
+        });
+        break;
+
+      case "extend":
+        model = "grok-imagine/extend";
+        input = {
+          task_id: request.task_id,
+          prompt: request.prompt,
+          extend_at: request.extend_at,
+          extend_times: request.extend_times,
+        };
+        break;
+
+      case "segment-map":
+        model = "grok-imagine-image-2-0/segment-map";
+        input = compactInput({
+          task_id: request.task_id,
+          image_url: request.image_url,
+        });
         break;
 
       default:
