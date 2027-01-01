@@ -2637,6 +2637,8 @@ export const Veo3Get1080pVideoSchema = z.object({
 });
 export type Veo3Get1080pVideoRequest = z.infer<typeof Veo3Get1080pVideoSchema>;
 
+export * from "./schemas/index.js";
+
 export interface KieAiConfig {
   apiKey: string;
   baseUrl: string;

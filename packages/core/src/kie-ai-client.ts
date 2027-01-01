@@ -448,6 +448,22 @@ export class KieAiClient {
     );
   }
 
+  /**
+   * Creates a generic Kie job (`POST /jobs/createTask`) for model families whose
+   * request shape is a model ID plus an input object.
+   */
+  async createMediaJob(
+    model: string,
+    input: Record<string, unknown>,
+    callBackUrl?: string,
+  ): Promise<KieAiResponse<TaskResponse>> {
+    return this.makeRequest<TaskResponse>("/jobs/createTask", "POST", {
+      model,
+      input,
+      callBackUrl: this.callbackUrl(callBackUrl),
+    });
+  }
+
   async generateVeo3Video(
     request: Veo3GenerateRequest,
   ): Promise<KieAiResponse<TaskResponse>> {
