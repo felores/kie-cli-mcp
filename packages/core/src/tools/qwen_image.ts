@@ -4,7 +4,7 @@ import type { ToolDef } from "./types.js";
 export const qwenImageTool: ToolDef<typeof QwenImageSchema> = {
   name: "qwen_image",
   description:
-    "Generate and edit images using Qwen3 or Qwen3 Pro. image_urls selects editing with up to 3 references. Supports 1K/2K, prompt rewriting, and PNG/JPEG. Older versions are removed.",
+    "Generate and edit images with Qwen3 / Qwen3 Pro, Qwen Image 3.5, or Qwen Image 2.1. image_urls selects editing. Qwen3 and 3.5 accept up to 10 references on 3.5; 2.1 adds masks and transparency.",
   category: "image",
   schema: QwenImageSchema,
   async run(args, ctx) {
@@ -27,7 +27,7 @@ export const qwenImageTool: ToolDef<typeof QwenImageSchema> = {
               {
                 success: true,
                 task_id: response.data.taskId,
-                message: `Qwen3 ${request.image_urls?.length ? "Image-to-Image" : "Text-to-Image"} task created successfully`,
+                message: `${request.model ?? "qwen3"} ${request.image_urls?.length ? "Image-to-Image" : "Text-to-Image"} task created successfully`,
                 parameters: {
                   model: request.model,
                   image_size: request.image_size,
@@ -46,11 +46,16 @@ export const qwenImageTool: ToolDef<typeof QwenImageSchema> = {
       };
     } catch (error) {
       return ctx.formatError("qwen_image", error, {
-        model: "qwen3 (default) or qwen3-pro",
+        model:
+          "qwen3 (default), qwen3-pro, qwen3-5 (Qwen Image 3.5), or qwen2-1 (Qwen Image 2.1)",
         prompt: "Required: positive prompt, up to 5000 characters",
-        image_urls: "Optional: 1-3 image URLs for editing",
-        image_size: "Supported aspect ratio, default 16:9",
+        image_urls:
+          "Optional: 1-3 image URLs on qwen3/qwen3-pro, up to 10 on qwen3-5 and qwen2-1",
+        image_size:
+          "Supported aspect ratio, default 16:9; qwen3-5 adds auto, qwen2-1 adds 9:21 and auto",
         resolution: "1K (default) or 2K",
+        n: "Qwen Image 3.5 only: 1-6 images",
+        mask_url: "Qwen Image 2.1 only: inpainting mask URL",
       });
     }
   },

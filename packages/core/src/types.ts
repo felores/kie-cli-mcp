@@ -12,42 +12,77 @@ export const ELEVENLABS_VOICE_ALIASES: Record<string, string> = {
 };
 
 // Zod schemas for request validation
-// Nano Banana 2 - powered by Gemini 3.1 Flash Image
+// Nano Banana 2 / 2 Lite / 2.1 / 3 / Pro and the Nano Banana 3 layer, segment, and upscale tasks
 export const NanoBananaImageSchema = z
   .object({
+    operation: z
+      .enum(["generate", "layer-decomposition", "segment", "upscale"])
+      .default("generate")
+      .optional()
+      .describe(
+        "Operation: generate/edit images with a Nano Banana model, or run a Nano Banana 3 layer-decomposition, segment, or upscale task",
+      ),
     model: z
-      .enum(["nano-banana-2", "nano-banana-2-lite"])
+      .enum([
+        "nano-banana-2",
+        "nano-banana-2-lite",
+        "nano-banana-2-1",
+        "nano-banana-3",
+        "nano-banana-pro",
+      ])
       .default("nano-banana-2")
       .optional()
       .describe(
-        "Nano Banana model: nano-banana-2 supports up to 4K and 14 references; nano-banana-2-lite is the faster 1K model with up to 10 references",
+        "Nano Banana model: nano-banana-2 (4K, 14 references), nano-banana-2-lite (1K, 10 references), nano-banana-2-1 (4K, 10 references), nano-banana-3 (8K, 14 references, masks and video references), or nano-banana-pro (4K, 8 references)",
       ),
-    // Text-to-image parameters
     prompt: z
       .string()
       .min(1)
       .max(5000)
       .optional()
       .describe(
-        "Text prompt for image generation or editing (max 20000 chars). Nano Banana models support up to 20K characters.",
+        "Text prompt for image generation or editing (max 5000 chars in this schema; the provider accepts up to 20000)",
       ),
-
-    // Edit mode parameters - up to 14 reference images for multi-reference
     image_input: z
       .array(z.string().url())
       .min(1)
       .max(14)
       .optional()
       .describe(
-        "Array of reference image URLs for editing mode (up to 14 images for multi-reference)",
+        "Array of reference image URLs for editing (up to 14 on Nano Banana 2 and 3, 10 on 2 Lite and 2.1, 8 on Pro)",
       ),
-
-    // Common parameters for generate/edit modes
+    image_url: z
+      .string()
+      .url()
+      .optional()
+      .describe(
+        "Source image URL for layer-decomposition, segment, and upscale operations, or mask editing source",
+      ),
+    mask_url: z
+      .string()
+      .url()
+      .optional()
+      .describe(
+        "Nano Banana 3 mask PNG URL with white as the editable area. Requires image_input and aspect_ratio auto",
+      ),
+    video_url: z
+      .string()
+      .url()
+      .optional()
+      .describe(
+        "Nano Banana 3 public YouTube or MP4/MOV/WebM video reference URL (max 100 MB and 10 minutes)",
+      ),
+    background: z
+      .enum(["auto", "transparent", "opaque"])
+      .optional()
+      .describe("Nano Banana 3 only: output background mode"),
     output_format: z
-      .enum(["png", "jpg"])
+      .enum(["auto", "png", "jpeg", "jpg", "webp"])
       .default("png")
       .optional()
-      .describe("Output format for generate/edit modes"),
+      .describe(
+        "Output format for generate/edit modes. auto is Nano Banana 3 only; other models accept png or jpg",
+      ),
     aspect_ratio: z
       .enum([
         "1:1",
@@ -66,21 +101,55 @@ export const NanoBananaImageSchema = z
         "21:9",
         "auto",
       ])
-      .default("1:1")
-      .optional()
-      .describe("Aspect ratio for generate/edit modes"),
-    resolution: z
-      .enum(["1K", "2K", "4K"])
-      .default("1K")
       .optional()
       .describe(
-        "Output resolution: 1K (8 credits), 2K (12 credits), 4K (18 credits)",
+        "Aspect ratio for generate/edit modes. Defaults to 1:1 for Nano Banana 2 family and auto for Nano Banana 3; layer-decomposition accepts the same values plus auto",
+      ),
+    resolution: z
+      .enum(["1K", "2K", "4K", "8K"])
+      .optional()
+      .describe(
+        "Output resolution: 1K, 2K, or 4K (2 Lite is 1K only); Nano Banana 3 adds 8K. Upscale accepts 2K, 4K, or 8K",
       ),
     google_search: z
       .boolean()
-      .default(false)
       .optional()
-      .describe("Enable Google Search grounding for factual image generation"),
+      .describe(
+        "Enable Google Search grounding for factual image generation (Nano Banana 2 and 2 Lite)",
+      ),
+    layer_prompts: z
+      .array(z.string().min(1).max(500))
+      .min(3)
+      .max(6)
+      .optional()
+      .describe(
+        "Nano Banana 3 layer decomposition: 3-6 layer descriptions; the first describes the background",
+      ),
+    num_layers: z
+      .enum(["auto", "3", "4", "5", "6"])
+      .optional()
+      .describe(
+        "Nano Banana 3 layer decomposition: number of layers including the background; auto or equal to layer_prompts length",
+      ),
+    objects: z
+      .array(z.string().min(1).max(200))
+      .min(1)
+      .max(6)
+      .optional()
+      .describe(
+        "Nano Banana 3 segment: objects to cut out, 1-6 items of up to 200 characters each",
+      ),
+    marked_image_url: z
+      .string()
+      .url()
+      .optional()
+      .describe(
+        "Nano Banana 3 segment: copy of the image with the target object marked",
+      ),
+    placement: z
+      .enum(["original", "centered"])
+      .optional()
+      .describe("Nano Banana 3 segment: output placement"),
     callBackUrl: z
       .string()
       .url()
@@ -89,91 +158,220 @@ export const NanoBananaImageSchema = z
         "Optional URL for task completion notifications (uses KIE_AI_CALLBACK_URL if not provided)",
       ),
   })
-  .refine(
-    (data) => {
-      // Smart mode detection and validation
-      const hasPrompt = !!data.prompt;
-      const hasImageInput = !!data.image_input && data.image_input.length > 0;
+  .superRefine((data, ctx) => {
+    const operation = data.operation ?? "generate";
+    const issue = (path: string[], message: string) =>
+      ctx.addIssue({ code: "custom", path, message });
 
+    if (operation === "generate") {
+      if (!data.prompt)
+        issue(["prompt"], "prompt is required to generate or edit an image");
+      const imageCount = data.image_input?.length ?? 0;
+      if (data.model === "nano-banana-2-lite") {
+        if (imageCount > 10)
+          issue(
+            ["image_input"],
+            "nano-banana-2-lite supports up to 10 references",
+          );
+        if (data.resolution && data.resolution !== "1K")
+          issue(["resolution"], "nano-banana-2-lite supports 1K only");
+      }
+      if (data.model === "nano-banana-2-1" && imageCount > 10)
+        issue(["image_input"], "nano-banana-2-1 supports up to 10 references");
+      if (data.model === "nano-banana-pro" && imageCount > 8)
+        issue(["image_input"], "nano-banana-pro supports up to 8 references");
+      if (data.model === "nano-banana-3") {
+        if (data.mask_url) {
+          if (imageCount === 0)
+            issue(
+              ["mask_url"],
+              "mask_url requires image_input with the image to edit first",
+            );
+          if (imageCount > 13)
+            issue(
+              ["image_input"],
+              "mask editing accepts up to 13 reference images",
+            );
+          if (data.aspect_ratio !== "auto")
+            issue(["aspect_ratio"], "mask_url requires aspect_ratio auto");
+          if (data.background && data.background !== "auto")
+            issue(
+              ["background"],
+              "mask_url cannot be combined with a fixed background",
+            );
+          if (data.video_url)
+            issue(["video_url"], "mask_url cannot be combined with video_url");
+        }
+        if (
+          data.background === "transparent" &&
+          (data.output_format === "jpg" || data.output_format === "jpeg")
+        )
+          issue(
+            ["output_format"],
+            "transparent background requires png or webp output",
+          );
+      } else {
+        if (data.background !== undefined)
+          issue(
+            ["background"],
+            "background is only supported by nano-banana-3",
+          );
+        if (data.mask_url !== undefined)
+          issue(["mask_url"], "mask_url is only supported by nano-banana-3");
+        if (data.video_url !== undefined)
+          issue(["video_url"], "video_url is only supported by nano-banana-3");
+        if (data.output_format && !["png", "jpg"].includes(data.output_format))
+          issue(
+            ["output_format"],
+            "This Nano Banana model accepts png or jpg output",
+          );
+        if (data.resolution === "8K")
+          issue(["resolution"], "8K is only supported by nano-banana-3");
+      }
       if (
-        data.model === "nano-banana-2-lite" &&
-        ((data.image_input?.length || 0) > 10 ||
-          (data.resolution !== undefined && data.resolution !== "1K"))
-      ) {
-        return false;
+        data.google_search !== undefined &&
+        data.model !== "nano-banana-2" &&
+        data.model !== "nano-banana-2-lite"
+      )
+        issue(
+          ["google_search"],
+          "google_search is only supported by Nano Banana 2 and 2 Lite",
+        );
+      return;
+    }
+
+    if (!data.image_url)
+      issue(
+        ["image_url"],
+        "image_url is required for this Nano Banana 3 operation",
+      );
+    if (operation === "layer-decomposition") {
+      if (
+        data.num_layers &&
+        data.num_layers !== "auto" &&
+        data.layer_prompts &&
+        Number(data.num_layers) !== data.layer_prompts.length
+      )
+        issue(
+          ["num_layers"],
+          "num_layers must be auto or equal the layer_prompts length",
+        );
+      return;
+    }
+    if (operation === "segment") {
+      if (!data.objects?.length && !data.marked_image_url)
+        issue(["objects"], "Provide objects, marked_image_url, or both");
+      if (data.prompt && data.prompt.length > 500)
+        issue(["prompt"], "segment prompt is limited to 500 characters");
+      return;
+    }
+    if (
+      operation === "upscale" &&
+      data.resolution &&
+      !["2K", "4K", "8K"].includes(data.resolution)
+    )
+      issue(["resolution"], "upscale resolution must be 2K, 4K, or 8K");
+  });
+
+export const Veo3GenerateSchema = z
+  .object({
+    prompt: z
+      .string()
+      .min(1)
+      .max(2000)
+      .describe("Text prompt describing desired video content"),
+    imageUrls: z
+      .array(z.string().url())
+      .min(1)
+      .max(3)
+      .optional()
+      .describe(
+        "Image URLs: FIRST_AND_LAST_FRAMES_2_VIDEO takes 1 image (first frame) or 2 images (first and last frame); REFERENCE_2_VIDEO takes 1-3 reference images and always generates 8 seconds",
+      ),
+    model: z
+      .enum(["veo3_lite"])
+      .default("veo3_lite")
+      .describe(
+        "Veo 3.1 tier. veo3_lite is the only available tier since 2026-12-09; veo3_fast and veo3 were retired",
+      ),
+    generationType: z
+      .enum([
+        "TEXT_2_VIDEO",
+        "FIRST_AND_LAST_FRAMES_2_VIDEO",
+        "REFERENCE_2_VIDEO",
+      ])
+      .optional()
+      .describe(
+        "Generation mode. When omitted, it is derived from imageUrls: none is text-to-video, 1-2 images are first/last frames, 3 images are reference-to-video",
+      ),
+    watermark: z
+      .string()
+      .max(100)
+      .optional()
+      .describe("Watermark text to add to video"),
+    aspectRatio: z
+      .enum(["16:9", "9:16", "Auto"])
+      .default("16:9")
+      .describe("Video aspect ratio"),
+    resolution: z
+      .enum(["720p", "1080p", "4k"])
+      .default("720p")
+      .optional()
+      .describe("Output resolution: 720p (default), 1080p, or 4k"),
+    duration: z
+      .union([z.literal(4), z.literal(6), z.literal(8)])
+      .default(8)
+      .optional()
+      .describe(
+        "Duration in seconds: 4, 6, or 8. REFERENCE_2_VIDEO only supports 8",
+      ),
+    callBackUrl: z
+      .string()
+      .url()
+      .optional()
+      .describe("Callback URL for task completion notifications"),
+    enableTranslation: z
+      .boolean()
+      .default(true)
+      .optional()
+      .describe("Auto-translate prompts to English for better results"),
+  })
+  .superRefine((data, ctx) => {
+    const imageCount = data.imageUrls?.length ?? 0;
+    if (data.generationType === "TEXT_2_VIDEO" && imageCount > 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["imageUrls"],
+        message: "TEXT_2_VIDEO does not accept imageUrls",
+      });
+    }
+    if (
+      data.generationType === "FIRST_AND_LAST_FRAMES_2_VIDEO" &&
+      (imageCount < 1 || imageCount > 2)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["imageUrls"],
+        message: "FIRST_AND_LAST_FRAMES_2_VIDEO takes 1 or 2 image URLs",
+      });
+    }
+    if (data.generationType === "REFERENCE_2_VIDEO") {
+      if (imageCount < 1 || imageCount > 3) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["imageUrls"],
+          message: "REFERENCE_2_VIDEO takes 1 to 3 reference images",
+        });
       }
-
-      // Edit mode: requires prompt and image_input
-      if (hasImageInput) {
-        return hasPrompt;
+      if (data.duration !== undefined && data.duration !== 8) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["duration"],
+          message: "REFERENCE_2_VIDEO only supports an 8 second duration",
+        });
       }
-
-      // Generate mode: requires prompt only
-      if (hasPrompt) {
-        return true;
-      }
-
-      // No valid mode detected
-      return false;
-    },
-    {
-      message:
-        "Invalid parameter combination. Provide either: 1) prompt only (generate mode), or 2) prompt + image_input (edit mode)",
-      path: [],
-    },
-  );
-
-export const Veo3GenerateSchema = z.object({
-  prompt: z
-    .string()
-    .min(1)
-    .max(2000)
-    .describe("Text prompt describing desired video content"),
-  imageUrls: z
-    .array(z.string().url())
-    .min(1)
-    .max(2)
-    .optional()
-    .describe(
-      "Image URLs for image-to-video generation: 1 image (video unfolds around it) or 2 images (first=start frame, second=end frame)",
-    ),
-  model: z
-    .enum(["veo3", "veo3_fast"])
-    .default("veo3")
-    .describe("Model type: veo3 (quality) or veo3_fast (cost-efficient)"),
-  watermark: z
-    .string()
-    .max(100)
-    .optional()
-    .describe("Watermark text to add to video"),
-  aspectRatio: z
-    .enum(["16:9", "9:16", "Auto"])
-    .default("16:9")
-    .describe("Video aspect ratio (16:9 supports 1080P)"),
-  seeds: z
-    .number()
-    .int()
-    .min(10000)
-    .max(99999)
-    .optional()
-    .describe("Random seed for consistent results"),
-  callBackUrl: z
-    .string()
-    .url()
-    .optional()
-    .describe("Callback URL for task completion notifications"),
-  enableFallback: z
-    .boolean()
-    .default(false)
-    .describe(
-      "Enable fallback mechanism for content policy failures (Note: fallback videos cannot use 1080P endpoint)",
-    ),
-  enableTranslation: z
-    .boolean()
-    .default(true)
-    .optional()
-    .describe("Auto-translate prompts to English for better results"),
-});
+    }
+  });
 
 export const SunoGenerateSchema = z
   .strictObject({
@@ -211,6 +409,14 @@ export const SunoGenerateSchema = z
       .describe(
         "Non-custom mode audio references; all attachments together must not exceed 10",
       ),
+    midi_urls: z
+      .array(z.string().url())
+      .min(1)
+      .max(10)
+      .optional()
+      .describe(
+        "Non-custom mode MIDI references (mid/midi files); supported by V6_WILD, V6_1, V6_1_WILD; all attachments together must not exceed 10",
+      ),
     customMode: z
       .boolean()
       .describe(
@@ -222,10 +428,18 @@ export const SunoGenerateSchema = z
         "Generate instrumental music (no lyrics). In custom mode: if true, only style and title required; if false, prompt used as exact lyrics",
       ),
     model: z
-      .enum(["V6", "V6_MINI", "V6_WILD"])
+      .enum(["V6", "V6_MINI", "V6_WILD", "V6_1", "V6_1_WILD"])
       .default("V6")
       .optional()
-      .describe("AI model version for generation"),
+      .describe(
+        "AI model version: V6 (default), V6_MINI, V6_WILD, V6_1, or V6_1_WILD",
+      ),
+    maxMode: z
+      .boolean()
+      .optional()
+      .describe(
+        "Custom mode only: enable Max Mode for more compute and a fuller vocal/style mix",
+      ),
     callBackUrl: z
       .string()
       .url()
@@ -306,7 +520,23 @@ export const SunoGenerateSchema = z
     const mediaCount =
       (data.image_urls?.length ?? 0) +
       (data.video_urls?.length ?? 0) +
-      (data.audio_urls?.length ?? 0);
+      (data.audio_urls?.length ?? 0) +
+      (data.midi_urls?.length ?? 0);
+    if (
+      data.midi_urls?.length &&
+      !["V6_WILD", "V6_1", "V6_1_WILD"].includes(data.model ?? "V6")
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["midi_urls"],
+        message: "midi_urls is supported by V6_WILD, V6_1, and V6_1_WILD",
+      });
+    if (data.maxMode !== undefined && !data.customMode)
+      ctx.addIssue({
+        code: "custom",
+        path: ["maxMode"],
+        message: "maxMode is only supported in custom mode",
+      });
     if (data.customMode) {
       if (!data.title?.trim())
         ctx.addIssue({
@@ -352,6 +582,7 @@ export const SunoGenerateSchema = z
         "weirdnessConstraint",
         "audioWeight",
         "variety",
+        "maxMode",
       ] as const) {
         if (data[key] !== undefined)
           ctx.addIssue({
@@ -369,96 +600,237 @@ export const SunoGenerateSchema = z
       });
   });
 
-export const ElevenLabsTTSSchema = z.object({
-  text: z
-    .string()
-    .min(1)
-    .max(5000)
-    .describe("The text to convert to speech (max 5000 characters)"),
-  model: z
-    .enum(["turbo", "multilingual"])
-    .default("turbo")
-    .optional()
-    .describe(
-      "TTS model to use - turbo (faster, default) or multilingual (supports context)",
-    ),
+const ElevenLabsDialogueItemSchema = z.object({
+  text: z.string().min(1).max(10000).describe("Text spoken by this speaker"),
   voice: z
     .string()
     .min(1)
-    .default(ELEVENLABS_DEFAULT_VOICE_ID)
-    .optional()
-    .describe(
-      "Kie.ai ElevenLabs voice ID (20 characters, listed on the Kie.ai ElevenLabs model page). The names Aria, Laura, Callum, Liam, and Brian are accepted as aliases. Default: James.",
-    ),
-  stability: z
-    .number()
-    .min(0)
-    .max(1)
-    .multipleOf(0.01)
-    .default(0.5)
-    .optional()
-    .describe("Voice stability (0-1, step 0.01)"),
-  similarity_boost: z
-    .number()
-    .min(0)
-    .max(1)
-    .multipleOf(0.01)
-    .default(0.75)
-    .optional()
-    .describe("Similarity boost (0-1, step 0.01)"),
-  style: z
-    .number()
-    .min(0)
-    .max(1)
-    .multipleOf(0.01)
-    .default(0)
-    .optional()
-    .describe("Style exaggeration (0-1, step 0.01)"),
-  speed: z
-    .number()
-    .min(0.7)
-    .max(1.2)
-    .multipleOf(0.01)
-    .default(1)
-    .optional()
-    .describe("Speech speed (0.7-1.2, step 0.01)"),
-  timestamps: z
-    .boolean()
-    .default(false)
-    .optional()
-    .describe("Whether to return timestamps for each word"),
-  previous_text: z
-    .string()
-    .max(5000)
-    .default("")
-    .optional()
-    .describe(
-      "Text that came before current request (multilingual model only, max 5000 characters)",
-    ),
-  next_text: z
-    .string()
-    .max(5000)
-    .default("")
-    .optional()
-    .describe(
-      "Text that comes after current request (multilingual model only, max 5000 characters)",
-    ),
-  language_code: z
-    .string()
-    .max(500)
-    .default("")
-    .optional()
-    .describe(
-      "Language code (ISO 639-1) for language enforcement (turbo model only)",
-    ),
-  callBackUrl: z
-    .string()
-    .url()
-    .optional()
-    .describe(
-      "Optional: URL for task completion notifications (uses KIE_AI_CALLBACK_URL env var if not provided)",
-    ),
+    .describe("ElevenLabs voice ID or accepted voice name for this segment"),
 });
+
+export const ElevenLabsAudioEffectsSchema = z
+  .object({
+    filter_preset_id: z
+      .enum([
+        "old_radio",
+        "robot",
+        "cheap_microphone",
+        "phone",
+        "low_quality_phone",
+        "bright_phone",
+      ])
+      .optional()
+      .describe("Voice filter preset"),
+    background_noise_id: z
+      .enum(["call_center", "cafe", "city", "keyboard"])
+      .optional()
+      .describe("Background noise loop"),
+    environment_id: z
+      .enum([
+        "small_room",
+        "big_room",
+        "hall",
+        "tunnel",
+        "street",
+        "valley",
+        "forest",
+      ])
+      .optional()
+      .describe("Space or room reverb"),
+    distance: z
+      .number()
+      .min(0)
+      .max(1)
+      .optional()
+      .describe("Speaker distance from the microphone, 0 to 1"),
+    send_level: z
+      .number()
+      .min(0)
+      .max(1)
+      .optional()
+      .describe("Reverb send level when environment_id is set, 0 to 1"),
+    pan: z
+      .number()
+      .min(-1)
+      .max(1)
+      .optional()
+      .describe("Stereo position from -1 left to 1 right"),
+  })
+  .strict();
+
+export const ElevenLabsTTSSchema = z
+  .object({
+    text: z
+      .string()
+      .min(1)
+      .max(10000)
+      .optional()
+      .describe(
+        "Single-speaker text. Required for turbo, multilingual, and v4 without dialogue. Max 5000 chars on turbo/multilingual, 10000 on V4",
+      ),
+    model: z
+      .enum(["turbo", "multilingual", "v4", "v4-turbo", "v3-dialogue"])
+      .default("turbo")
+      .optional()
+      .describe(
+        "TTS model: turbo (default), multilingual, v4, v4-turbo, or v3-dialogue (ElevenLabs V3 dialogue)",
+      ),
+    voice: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Kie.ai ElevenLabs voice ID or accepted voice name. Defaults to James when text is used without a voice",
+      ),
+    dialogue: z
+      .array(ElevenLabsDialogueItemSchema)
+      .min(1)
+      .optional()
+      .describe(
+        "Multi-speaker dialogue segments, each with text and voice. Up to 3 different voices per request. Combined text max 5000 chars on v3-dialogue and 10000 on v4",
+      ),
+    stability: z
+      .number()
+      .min(0)
+      .max(1)
+      .multipleOf(0.01)
+      .optional()
+      .describe("Voice stability (0-1, step 0.01)"),
+    similarity_boost: z
+      .number()
+      .min(0)
+      .max(1)
+      .multipleOf(0.01)
+      .optional()
+      .describe("Similarity boost (0-1, step 0.01)"),
+    style: z
+      .number()
+      .min(0)
+      .max(1)
+      .multipleOf(0.01)
+      .optional()
+      .describe(
+        "Style exaggeration (0-1, step 0.01); turbo and multilingual only",
+      ),
+    speed: z
+      .number()
+      .min(0.7)
+      .max(1.2)
+      .multipleOf(0.01)
+      .optional()
+      .describe(
+        "Speech speed (0.7-1.2, step 0.01); turbo and multilingual only",
+      ),
+    timestamps: z
+      .boolean()
+      .optional()
+      .describe("Return timestamps for each word; turbo and multilingual only"),
+    previous_text: z
+      .string()
+      .max(5000)
+      .optional()
+      .describe("Text before the current request; multilingual only, max 5000"),
+    next_text: z
+      .string()
+      .max(5000)
+      .optional()
+      .describe("Text after the current request; multilingual only, max 5000"),
+    language_code: z
+      .string()
+      .max(500)
+      .optional()
+      .describe("ISO 639-1 language code or empty for auto detection"),
+    audio_effects: ElevenLabsAudioEffectsSchema.optional().describe(
+      "V4 and V4 Turbo only: optional filter, noise, space, and distance effects",
+    ),
+    callBackUrl: z
+      .string()
+      .url()
+      .optional()
+      .describe(
+        "Optional: URL for task completion notifications (uses KIE_AI_CALLBACK_URL env var if not provided)",
+      ),
+  })
+  .superRefine((data, ctx) => {
+    const add = (path: string[], message: string) =>
+      ctx.addIssue({ code: "custom", path, message });
+    const model = data.model ?? "turbo";
+    const dialogue = data.dialogue ?? [];
+    const dialogueChars = dialogue.reduce(
+      (sum, item) => sum + item.text.length,
+      0,
+    );
+    const distinctVoices = new Set(dialogue.map((item) => item.voice));
+
+    if (model === "turbo" || model === "multilingual") {
+      if (!data.text)
+        add(["text"], "text is required for turbo and multilingual");
+      if (data.text && data.text.length > 5000)
+        add(["text"], "turbo and multilingual accept up to 5000 characters");
+      if (data.dialogue !== undefined)
+        add(
+          ["dialogue"],
+          "dialogue is only supported on v4, v4-turbo, and v3-dialogue",
+        );
+      if (data.audio_effects !== undefined)
+        add(
+          ["audio_effects"],
+          "audio_effects is only supported on v4 and v4-turbo",
+        );
+      if (data.language_code && data.language_code.length > 500)
+        add(["language_code"], "language_code is too long");
+      return;
+    }
+
+    if (model === "v3-dialogue") {
+      if (dialogue.length === 0)
+        add(["dialogue"], "v3-dialogue requires dialogue segments");
+      if (data.text !== undefined || data.voice !== undefined)
+        add([], "v3-dialogue uses dialogue items, not top-level text or voice");
+      if (dialogueChars > 5000)
+        add(
+          ["dialogue"],
+          "v3-dialogue combined dialogue must not exceed 5000 characters",
+        );
+      if (distinctVoices.size > 3)
+        add(["dialogue"], "v3-dialogue supports up to 3 different voices");
+      if (data.stability !== undefined && ![0, 0.5, 1].includes(data.stability))
+        add(["stability"], "v3-dialogue stability must be 0, 0.5, or 1");
+      for (const key of [
+        "similarity_boost",
+        "style",
+        "speed",
+        "timestamps",
+        "previous_text",
+        "next_text",
+        "audio_effects",
+      ] as const)
+        if (data[key] !== undefined)
+          add([key], `${key} is not supported by v3-dialogue`);
+      return;
+    }
+
+    if (!data.text && dialogue.length === 0)
+      add(["text"], "V4 requires text or dialogue");
+    if (data.text !== undefined && data.text.length > 10000)
+      add(["text"], "V4 text must not exceed 10000 characters");
+    if (dialogueChars > 10000)
+      add(
+        ["dialogue"],
+        "V4 combined dialogue must not exceed 10000 characters",
+      );
+    if (distinctVoices.size > 3)
+      add(["dialogue"], "V4 supports up to 3 different voices");
+    for (const key of [
+      "style",
+      "speed",
+      "timestamps",
+      "previous_text",
+      "next_text",
+    ] as const)
+      if (data[key] !== undefined)
+        add([key], `${key} is only supported on turbo and multilingual`);
+  });
 
 export const ElevenLabsSoundEffectsSchema = z.object({
   text: z
@@ -797,10 +1169,10 @@ export const Wan30VideoSchema = z
 export const ByteDanceSeedreamImageSchema = z
   .strictObject({
     version: z
-      .enum(["5-pro", "5-flash"])
+      .enum(["5-pro", "5-flash", "5-5", "4-5"])
       .default("5-pro")
       .optional()
-      .describe("Seedream 5 Pro or Flash; older versions are removed"),
+      .describe("Seedream 5 Pro, 5 Flash, 5.5, or 4.5"),
     operation: z
       .enum(["generate", "layer-decomposition"])
       .optional()
@@ -817,9 +1189,11 @@ export const ByteDanceSeedreamImageSchema = z
     image_urls: z
       .array(z.string().url())
       .min(1)
-      .max(10)
+      .max(14)
       .optional()
-      .describe("Up to 10 reference images for editing"),
+      .describe(
+        "Reference images for editing: up to 10 on Seedream 5 models, up to 14 on Seedream 4.5",
+      ),
     image_url: z
       .string()
       .url()
@@ -836,10 +1210,29 @@ export const ByteDanceSeedreamImageSchema = z
       .optional()
       .describe("Pro generation/edit only: basic = 1K, high = 2K"),
     size: z
-      .enum(["auto", "1K", "1.5K", "2K"])
+      .enum(["auto", "1K", "1.5K", "2K", "3K"])
       .optional()
       .describe(
-        "Flash generation/edit size, default 1K; layer decomposition size, default auto",
+        "Seedream 5.5 output size 1K/1.5K/2K/3K; Flash 1K/1.5K/2K; layer decomposition accept auto; 3K is 5.5 only",
+      ),
+    background: z
+      .enum(["auto", "transparent", "opaque"])
+      .optional()
+      .describe("Seedream 5.5 only: output background mode"),
+    max_images: z
+      .number()
+      .int()
+      .min(1)
+      .max(30)
+      .optional()
+      .describe(
+        "Seedream 5.5 layer decomposition only: maximum output images including the base image (default 30)",
+      ),
+    text_recognition: z
+      .boolean()
+      .optional()
+      .describe(
+        "Seedream 5.5 layer decomposition only: recognize text in layers",
       ),
     output_format: z
       .enum(["png", "jpeg"])
@@ -860,66 +1253,122 @@ export const ByteDanceSeedreamImageSchema = z
       .describe("Optional callback URL, with KIE_AI_CALLBACK_URL fallback"),
   })
   .superRefine((data, ctx) => {
+    const issue = (path: string[], message: string) =>
+      ctx.addIssue({ code: "custom", path, message });
+    const version = data.version ?? "5-pro";
     const layers =
       data.operation === "layer-decomposition" ||
       (!data.operation && Boolean(data.image_url));
+
+    if (version === "4-5" && layers)
+      issue(["version"], "Seedream 4.5 supports generation and editing only");
+
     if (layers) {
       if (!data.image_url)
-        ctx.addIssue({
-          code: "custom",
-          path: ["image_url"],
-          message: "Layer decomposition requires image_url",
-        });
+        issue(["image_url"], "Layer decomposition requires image_url");
       for (const key of [
         "image_urls",
         "aspect_ratio",
         "quality",
-        "nsfw_checker",
+        "background",
       ] as const) {
         if (data[key] !== undefined)
-          ctx.addIssue({
-            code: "custom",
-            path: [key],
-            message: `${key} is not supported for layer decomposition`,
-          });
+          issue([key], `${key} is not supported for layer decomposition`);
       }
+      if (data.nsfw_checker !== undefined && version !== "5-5")
+        issue(
+          ["nsfw_checker"],
+          "nsfw_checker is only supported on Seedream 5.5 layers",
+        );
+      if (data.max_images !== undefined && version !== "5-5")
+        issue(
+          ["max_images"],
+          "max_images is only supported on Seedream 5.5 layers",
+        );
+      if (data.text_recognition !== undefined && version !== "5-5")
+        issue(
+          ["text_recognition"],
+          "text_recognition is only supported on Seedream 5.5 layers",
+        );
+      if (data.size === "3K")
+        issue(["size"], "3K is not supported for layer decomposition");
       if (
-        data.version === "5-flash" &&
+        version === "5-flash" &&
         data.prompt !== undefined &&
         data.prompt.length < 3
       )
-        ctx.addIssue({
-          code: "custom",
-          path: ["prompt"],
-          message:
-            "Flash layer prompt must contain at least 3 characters when provided",
-        });
+        issue(
+          ["prompt"],
+          "Flash layer prompt must contain at least 3 characters when provided",
+        );
+      return;
+    }
+
+    if (!data.prompt || data.prompt.length < 3)
+      issue(
+        ["prompt"],
+        "Generation/editing requires a prompt of 3-5000 characters",
+      );
+    if (data.image_url)
+      issue(
+        ["image_url"],
+        "image_url is only supported for layer decomposition",
+      );
+    if (data.max_images !== undefined)
+      issue(
+        ["max_images"],
+        "max_images is only supported for layer decomposition",
+      );
+    if (data.text_recognition !== undefined)
+      issue(
+        ["text_recognition"],
+        "text_recognition is only supported for layer decomposition",
+      );
+    if ((data.image_urls?.length ?? 0) > 10 && version !== "4-5")
+      issue(
+        ["image_urls"],
+        "Seedream 5 models accept up to 10 reference images",
+      );
+
+    if (version === "5-pro") {
+      if (data.size !== undefined)
+        issue(["size"], "Seedream 5 Pro generation uses quality, not size");
+      for (const key of [
+        "background",
+        "max_images",
+        "text_recognition",
+      ] as const)
+        if (data[key] !== undefined)
+          issue([key], `${key} is only supported on Seedream 5.5`);
+    } else if (version === "5-flash") {
+      if (
+        data.quality !== undefined ||
+        data.size === "auto" ||
+        data.size === "3K"
+      )
+        issue(
+          [],
+          "Flash generation uses size 1K/1.5K/2K, not quality, auto, or 3K",
+        );
+      for (const key of ["background"] as const)
+        if (data[key] !== undefined)
+          issue([key], `${key} is only supported on Seedream 5.5`);
+    } else if (version === "5-5") {
+      if (data.quality !== undefined)
+        issue(["quality"], "Seedream 5.5 generation uses size, not quality");
+      if (data.size === "auto")
+        issue(
+          ["size"],
+          "Seedream 5.5 generation size must be 1K, 1.5K, 2K, or 3K",
+        );
+      if (data.background === "transparent" && data.output_format === "jpeg")
+        issue(["background"], "Transparent background requires PNG output");
     } else {
-      if (!data.prompt || data.prompt.length < 3)
-        ctx.addIssue({
-          code: "custom",
-          path: ["prompt"],
-          message: "Generation/editing requires a prompt of 3-5000 characters",
-        });
-      if (data.image_url)
-        ctx.addIssue({
-          code: "custom",
-          path: ["image_url"],
-          message: "image_url is only supported for layer decomposition",
-        });
-      if (data.version === "5-flash") {
-        if (data.quality !== undefined || data.size === "auto")
-          ctx.addIssue({
-            code: "custom",
-            message:
-              "Flash generation uses size 1K/1.5K/2K, not quality or auto",
-          });
-      } else if (data.size !== undefined)
-        ctx.addIssue({
-          code: "custom",
-          path: ["size"],
-          message: "Pro generation uses quality, not size",
-        });
+      if (data.background !== undefined || data.size !== undefined)
+        issue(
+          [],
+          "Seedream 4.5 uses quality and aspect_ratio, not size or background",
+        );
     }
   });
 
@@ -1061,41 +1510,155 @@ export const WanImageSchema = z
   });
 export type WanImageRequest = z.infer<typeof WanImageSchema>;
 
-export const OmniHumanVideoSchema = z.object({
-  image_url: z.string().url().describe("Portrait image URL to animate"),
-  audio_url: z.string().url().describe("Audio URL that drives the animation"),
-  mask_url: z.array(z.string().url()).max(5).optional(),
-  prompt: z.string().max(1000).optional(),
-  output_resolution: z.enum(["720", "1080"]).default("1080").optional(),
-  pe_fast_mode: z.boolean().default(false).optional(),
-  seed: z.number().int().default(-1).optional(),
-  callBackUrl: z.string().url().optional(),
+export const OmniHumanVideoSchema = z
+  .object({
+    version: z
+      .enum(["1-5", "2-0"])
+      .default("1-5")
+      .optional()
+      .describe("OmniHuman model: 1-5 (default) or 2-0"),
+    image_url: z
+      .string()
+      .url()
+      .optional()
+      .describe("OmniHuman 1.5: portrait image URL to animate"),
+    image_urls: z
+      .array(z.string().url())
+      .min(1)
+      .max(1)
+      .optional()
+      .describe("OmniHuman 2.0: one-element array with the source image URL"),
+    audio_url: z.string().url().describe("Audio URL that drives the animation"),
+    mask_url: z.array(z.string().url()).max(5).optional(),
+    prompt: z
+      .string()
+      .max(1000)
+      .optional()
+      .describe("Optional prompt; up to 300 characters on OmniHuman 2.0"),
+    output_resolution: z.enum(["720", "1080"]).optional(),
+    pe_fast_mode: z.boolean().optional(),
+    seed: z.number().int().optional(),
+    enable_watermark: z
+      .boolean()
+      .optional()
+      .describe("OmniHuman 2.0 only: add a watermark (provider default true)"),
+    callBackUrl: z.string().url().optional(),
+  })
+  .superRefine((data, ctx) => {
+    const add = (path: string[], message: string) =>
+      ctx.addIssue({ code: "custom", path, message });
+    const version = data.version ?? "1-5";
+    if (version === "1-5") {
+      if (!data.image_url)
+        add(["image_url"], "OmniHuman 1.5 requires image_url");
+      if (data.image_urls !== undefined)
+        add(["image_urls"], "image_urls is only supported by OmniHuman 2.0");
+      if (data.enable_watermark !== undefined)
+        add(
+          ["enable_watermark"],
+          "enable_watermark is only supported by OmniHuman 2.0",
+        );
+      return;
+    }
+    if (!data.image_urls?.length)
+      add(
+        ["image_urls"],
+        "OmniHuman 2.0 requires a one-element image_urls array",
+      );
+    if (data.prompt && data.prompt.length > 300)
+      add(["prompt"], "OmniHuman 2.0 prompt is limited to 300 characters");
+    for (const key of [
+      "image_url",
+      "mask_url",
+      "output_resolution",
+      "pe_fast_mode",
+      "seed",
+    ] as const)
+      if (data[key] !== undefined)
+        add([key], `${key} is only supported by OmniHuman 1.5`);
+  });
+
+const GeminiOmniVideoSegmentSchema = z.object({
+  url: z.string().url(),
+  start: z.number().min(0),
+  ends: z.number().min(0),
 });
 
 export const GeminiOmniSchema = z
   .object({
     operation: z
-      .enum(["video", "character", "audio"])
+      .enum(["video", "character", "audio", "extend"])
       .default("video")
-      .optional(),
+      .optional()
+      .describe(
+        "Operation: video (default), extend a 1.2 Flash video, create a character, or create an audio voice",
+      ),
+    model: z
+      .enum([
+        "gemini-omni-video",
+        "google/gemini-omni-flash-1-1",
+        "google/gemini-omni-flash-1-2",
+      ])
+      .default("gemini-omni-video")
+      .optional()
+      .describe(
+        "Video model: gemini-omni-video (base, default), google/gemini-omni-flash-1-1, or google/gemini-omni-flash-1-2",
+      ),
+    task_id: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "extend operation only: source task ID of a successful 1.2 Flash video",
+      ),
     prompt: z.string().max(20000).optional(),
     image_urls: z.array(z.string().url()).max(7).optional(),
+    first_frame_url: z
+      .string()
+      .url()
+      .optional()
+      .describe("Flash 1.1 and 1.2 only: first frame image URL"),
+    last_frame_url: z
+      .string()
+      .url()
+      .optional()
+      .describe(
+        "Flash 1.1 and 1.2 only: last frame image URL, requires first_frame_url",
+      ),
     audio_ids: z.array(z.string()).max(3).optional(),
     video_list: z
-      .array(
-        z.object({
-          url: z.string().url(),
-          start: z.number().min(0),
-          ends: z.number().min(0),
-        }),
-      )
+      .array(z.union([GeminiOmniVideoSegmentSchema, z.string().url()]))
       .max(1)
-      .optional(),
+      .optional()
+      .describe(
+        "Optional input video: an object {url,start,ends} for base/1.1 or a URL string for Flash 1.2 video edit",
+      ),
     character_ids: z.array(z.string()).max(3).optional(),
-    duration: z.enum(["4", "6", "8", "10"]).optional(),
-    aspect_ratio: z.enum(["16:9", "9:16"]).optional(),
-    resolution: z.enum(["720p", "1080p", "4k"]).optional(),
-    seed: z.number().int().min(0).max(2147483647).optional(),
+    duration: z
+      .union([z.enum(["4", "6", "8", "10"]), z.number().int().min(3).max(15)])
+      .optional()
+      .describe(
+        "Video duration. Base/1.1 use 4/6/8/10 strings; Flash 1.2 uses an integer 3-15 (3-10 with first and last frames) and omits it for video edit; extend uses 3-10 seconds",
+      ),
+    aspect_ratio: z.enum(["16:9", "9:16", "auto"]).optional(),
+    resolution: z
+      .enum(["360p", "720p", "1080p", "4k"])
+      .optional()
+      .describe("720p (default), 1080p, or 4k; 360p is Flash-only"),
+    seed: z
+      .number()
+      .int()
+      .min(0)
+      .max(2147483647)
+      .optional()
+      .describe("Base and Flash 1.1 random seed"),
+    seeds: z
+      .number()
+      .int()
+      .min(10000)
+      .max(99999)
+      .optional()
+      .describe("Flash 1.2 random seed, 10000-99999"),
     character_name: z.string().max(210).optional(),
     descriptions: z.string().max(20000).optional(),
     audio_id: z.string().optional(),
@@ -1104,25 +1667,146 @@ export const GeminiOmniSchema = z
     example_dialogue: z.string().max(120).optional(),
     callBackUrl: z.string().url().optional(),
   })
-  .refine(
-    (data) => {
-      if (data.operation === "audio") return !!data.audio_id && !!data.name;
-      if (data.operation === "character")
-        return !!data.descriptions && data.image_urls?.length === 1;
-      const video = data.video_list?.[0];
+  .superRefine((data, ctx) => {
+    const add = (path: string[], message: string) =>
+      ctx.addIssue({ code: "custom", path, message });
+    const op = data.operation ?? "video";
+    if (op === "audio") {
+      if (!data.audio_id || !data.name)
+        add(["audio_id"], "audio requires audio_id and name");
+      return;
+    }
+    if (op === "character") {
+      if (!data.descriptions || data.image_urls?.length !== 1)
+        add(
+          ["descriptions"],
+          "character requires descriptions and exactly one image URL",
+        );
+      return;
+    }
+    if (op === "extend") {
+      if (!data.task_id) add(["task_id"], "extend requires task_id");
+      if (!data.prompt) add(["prompt"], "extend requires prompt");
+      if (
+        typeof data.duration !== "number" ||
+        data.duration < 3 ||
+        data.duration > 10
+      )
+        add(["duration"], "extend duration must be an integer from 3 to 10");
+      if ((data.image_urls?.length ?? 0) > 3)
+        add(["image_urls"], "extend accepts up to 3 reference images");
+      return;
+    }
+
+    const model = data.model ?? "gemini-omni-video";
+    if (!data.prompt) add(["prompt"], "prompt is required for video");
+    const firstVideo = data.video_list?.[0];
+    const isStringVideo = typeof firstVideo === "string";
+    const videoObject =
+      firstVideo && typeof firstVideo === "object" ? firstVideo : undefined;
+    const isObjectVideo = videoObject !== undefined;
+
+    if (model === "gemini-omni-video") {
+      if (isStringVideo)
+        add(["video_list"], "base Gemini Omni expects a video_list object");
+      for (const key of [
+        "first_frame_url",
+        "last_frame_url",
+        "seeds",
+        "task_id",
+      ] as const)
+        if (data[key] !== undefined)
+          add([key], `${key} requires a Gemini Omni Flash model`);
+      if (data.resolution === "360p" || data.aspect_ratio === "auto")
+        add(
+          ["resolution"],
+          "base Gemini Omni supports 720p, 1080p, or 4k and 16:9 or 9:16",
+        );
       const quota =
-        (data.image_urls?.length || 0) +
-        (video ? 2 : 0) +
-        (data.character_ids?.length || 0);
-      return (
-        !!data.prompt && (!video || video.ends > video.start) && quota <= 7
-      );
-    },
-    {
-      message: "Invalid Gemini Omni operation inputs or video quota",
-      path: [],
-    },
-  );
+        (data.image_urls?.length ?? 0) +
+        (isObjectVideo ? 2 : 0) +
+        (data.character_ids?.length ?? 0);
+      if (quota > 7) add(["image_urls"], "total image slots must not exceed 7");
+      if (videoObject && videoObject.ends <= videoObject.start)
+        add(
+          ["video_list"],
+          "video_list item must have ends greater than start",
+        );
+      return;
+    }
+
+    if (model === "google/gemini-omni-flash-1-1") {
+      if (!data.duration)
+        add(["duration"], "Flash 1.1 requires duration 4, 6, 8, or 10");
+      if (typeof data.duration !== "string")
+        add(["duration"], "Flash 1.1 duration must be 4, 6, 8, or 10");
+      if (isStringVideo)
+        add(["video_list"], "Flash 1.1 expects a video_list object");
+      if (data.seeds !== undefined)
+        add(["seeds"], "Flash 1.1 uses seed, not seeds");
+      if (data.aspect_ratio === "auto")
+        add(["aspect_ratio"], "Flash 1.1 supports 16:9 or 9:16");
+      if (data.last_frame_url && !data.first_frame_url)
+        add(["last_frame_url"], "last_frame_url requires first_frame_url");
+      const quota =
+        (data.image_urls?.length ?? 0) +
+        (isObjectVideo ? 2 : 0) +
+        (data.character_ids?.length ?? 0);
+      if (quota > 7) add(["image_urls"], "total image slots must not exceed 7");
+      if (videoObject && videoObject.ends <= videoObject.start)
+        add(
+          ["video_list"],
+          "video_list item must have ends greater than start",
+        );
+      return;
+    }
+
+    if (isObjectVideo)
+      add(["video_list"], "Flash 1.2 video_list accepts URL strings");
+    if (data.seed !== undefined)
+      add(["seed"], "Flash 1.2 uses seeds (10000-99999), not seed");
+    if (data.audio_ids !== undefined)
+      add(["audio_ids"], "audio_ids is not supported by Flash 1.2");
+    if ((data.image_urls?.length ?? 0) > 6)
+      add(["image_urls"], "Flash 1.2 accepts up to 6 reference images");
+    if ((data.character_ids?.length ?? 0) > 2)
+      add(["character_ids"], "Flash 1.2 accepts up to 2 character IDs");
+    if (data.last_frame_url && !data.first_frame_url)
+      add(["last_frame_url"], "last_frame_url requires first_frame_url");
+    if (data.first_frame_url) {
+      if (
+        data.image_urls?.length ||
+        data.video_list?.length ||
+        data.character_ids?.length
+      )
+        add(
+          ["first_frame_url"],
+          "first_frame_url excludes image_urls, video_list, and character_ids",
+        );
+    } else if (isStringVideo) {
+      if (data.duration !== undefined)
+        add(["duration"], "Flash 1.2 video edit does not accept duration");
+      if (data.first_frame_url || data.last_frame_url)
+        add(
+          ["video_list"],
+          "video_list excludes first_frame_url and last_frame_url",
+        );
+    } else {
+      const duration = Number(data.duration);
+      if (data.duration === undefined)
+        add(["duration"], "Flash 1.2 requires duration 3-15");
+      else if (!Number.isInteger(duration) || duration < 3 || duration > 15)
+        add(["duration"], "Flash 1.2 duration must be an integer from 3 to 15");
+    }
+    if (data.first_frame_url && data.last_frame_url) {
+      const duration = Number(data.duration);
+      if (duration < 3 || duration > 10)
+        add(
+          ["duration"],
+          "With first and last frames, duration must be 3 to 10",
+        );
+    }
+  });
 
 // Z-Image - Tongyi-MAI fast text-to-image with bilingual text rendering
 export const ZImageSchema = z.object({
@@ -1162,11 +1846,16 @@ export const GrokImagineSchema = z
     // Image-to-video mode: use image_urls OR task_id+index. Image edit accepts up to five URLs.
     image_urls: z
       .array(z.string().url())
-      .max(5)
+      .max(7)
       .optional()
       .describe(
-        "Reference image URLs. image-to-video accepts exactly one; image-to-image accepts one to five.",
+        "Reference image URLs. image-to-video accepts exactly one; image-to-image accepts one to five; video 1.5 Preview accepts up to seven",
       ),
+    image_url: z
+      .string()
+      .url()
+      .optional()
+      .describe("segment-map: source image URL"),
     task_id: z
       .string()
       .optional()
@@ -1203,11 +1892,69 @@ export const GrokImagineSchema = z
         "text-to-video",
         "image-to-video",
         "upscale",
+        "video-1.5-preview",
+        "extend",
+        "segment-map",
       ])
       .optional()
       .describe(
-        "Explicit mode selection. image-to-image must be explicit; otherwise image_urls auto-detects image-to-video.",
+        "Explicit mode selection: text-to-image, image-to-image, text-to-video, image-to-video, upscale, video-1.5-preview, extend, or segment-map",
       ),
+    first_frame_url: z
+      .string()
+      .url()
+      .optional()
+      .describe("Video 1.5 Preview: optional first-frame image URL"),
+    last_frame_url: z
+      .string()
+      .url()
+      .optional()
+      .describe("Video 1.5 Preview: optional last-frame image URL"),
+    loop_url: z
+      .string()
+      .url()
+      .optional()
+      .describe(
+        "Video 1.5 Preview: loop image used as both start and end; cannot combine with first/last frames",
+      ),
+    keyframes: z
+      .array(
+        z.object({
+          url: z.string().url(),
+          timestamp_s: z.number(),
+        }),
+      )
+      .max(4)
+      .optional()
+      .describe("Video 1.5 Preview: up to 4 mid-video keyframes"),
+    enable_audio: z
+      .boolean()
+      .optional()
+      .describe("Video 1.5 Preview: generate audio (provider default true)"),
+    duration: z
+      .number()
+      .int()
+      .min(1)
+      .max(15)
+      .optional()
+      .describe("Video 1.5 Preview: duration in seconds (1-15, default 8)"),
+    resolution: z
+      .enum(["480p", "720p", "1080p"])
+      .optional()
+      .describe("Video 1.5 Preview: output resolution"),
+    nsfw_checker: z
+      .boolean()
+      .optional()
+      .describe("Video 1.5 Preview: content filtering"),
+    extend_at: z
+      .number()
+      .min(2)
+      .optional()
+      .describe("extend: extension start time, at least 2 seconds"),
+    extend_times: z
+      .enum(["6", "10"])
+      .optional()
+      .describe("extend: extended duration"),
     callBackUrl: z
       .string()
       .url()
@@ -1253,6 +2000,10 @@ export const GrokImagineSchema = z
             "image_urls with one to five URLs is required for image-to-image",
             ["image_urls"],
           );
+        if ((data.image_urls?.length ?? 0) > 5)
+          addIssue("image-to-image accepts one to five image URLs", [
+            "image_urls",
+          ]);
         reject("task_id", "task_id is not supported for image-to-image");
         reject("index", "index is not supported for image-to-image");
         reject("mode", "mode is not supported for image-to-image");
@@ -1296,6 +2047,53 @@ export const GrokImagineSchema = z
         reject("index", "index is not supported for upscale");
         reject("aspect_ratio", "aspect_ratio is not supported for upscale");
         reject("mode", "mode is not supported for upscale");
+        break;
+      case "video-1.5-preview": {
+        const hasFrameReference = Boolean(
+          data.image_urls?.length ||
+            data.first_frame_url ||
+            data.last_frame_url ||
+            data.loop_url,
+        );
+        if (!hasFrameReference)
+          addIssue(
+            "video-1.5-preview requires image_urls, first_frame_url, last_frame_url, or loop_url",
+            ["image_urls"],
+          );
+        if (data.loop_url && (data.first_frame_url || data.last_frame_url))
+          addIssue("loop_url cannot be combined with first/last frames", [
+            "loop_url",
+          ]);
+        if (
+          data.aspect_ratio &&
+          !["auto", "1:1", "16:9", "9:16", "3:2", "2:3"].includes(
+            data.aspect_ratio,
+          )
+        )
+          addIssue("Unsupported video 1.5 preview aspect ratio", [
+            "aspect_ratio",
+          ]);
+        const duration = data.duration ?? 8;
+        for (const frame of data.keyframes ?? []) {
+          if (frame.timestamp_s <= 0 || frame.timestamp_s >= duration)
+            addIssue(
+              "keyframe timestamps must be greater than 0 and less than duration",
+              ["keyframes"],
+            );
+        }
+        break;
+      }
+      case "extend":
+        if (!data.task_id) addIssue("extend requires task_id", ["task_id"]);
+        if (!data.prompt) addIssue("extend requires prompt", ["prompt"]);
+        if (data.extend_at === undefined)
+          addIssue("extend requires extend_at", ["extend_at"]);
+        if (!data.extend_times)
+          addIssue("extend requires extend_times", ["extend_times"]);
+        break;
+      case "segment-map":
+        if (!data.task_id && !data.image_url)
+          addIssue("segment-map requires task_id or image_url", ["task_id"]);
         break;
     }
   });
@@ -1488,62 +2286,222 @@ export const HappyHorseVideoSchema = z
 
 export type HappyHorseVideoRequest = z.infer<typeof HappyHorseVideoSchema>;
 
-export const QwenImageSchema = z.strictObject({
-  model: z
-    .enum(["qwen3", "qwen3-pro"])
-    .default("qwen3")
-    .optional()
-    .describe("Qwen3 standard or Pro; older versions are removed"),
-  prompt: z
-    .string()
-    .min(1)
-    .max(5000)
-    .describe("Positive prompt, up to 5000 characters"),
-  image_urls: z
-    .array(z.string().url())
-    .min(1)
-    .max(3)
-    .optional()
-    .describe("Up to 3 reference image URLs; omit for text-to-image"),
-  resolution: z
-    .enum(["1K", "2K"])
-    .default("1K")
-    .optional()
-    .describe("Output resolution"),
-  image_size: z
-    .enum(["1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16", "21:9"])
-    .default("16:9")
-    .optional()
-    .describe("Output aspect ratio"),
-  output_format: z
-    .enum(["png", "jpeg"])
-    .default("png")
-    .optional()
-    .describe("Image format"),
-  prompt_extend: z
-    .boolean()
-    .default(true)
-    .optional()
-    .describe("Enable intelligent prompt rewriting"),
-  nsfw_checker: z.boolean().optional().describe("Enable content filtering"),
-  negative_prompt: z
-    .string()
-    .max(5000)
-    .optional()
-    .describe("Negative prompt, up to 5000 characters"),
-  seed: z
-    .number()
-    .int()
-    .min(0)
-    .max(2147483647)
-    .optional()
-    .describe("Random seed"),
-  callBackUrl: z
-    .string()
-    .url()
-    .optional()
-    .describe("Optional callback URL, with KIE_AI_CALLBACK_URL fallback"),
-});
+export const QwenImageSchema = z
+  .strictObject({
+    model: z
+      .enum(["qwen3", "qwen3-pro", "qwen3-5", "qwen2-1"])
+      .default("qwen3")
+      .optional()
+      .describe(
+        "Qwen image model: qwen3 (default), qwen3-pro, qwen3-5 (Qwen Image 3.5), or qwen2-1 (Qwen Image 2.1)",
+      ),
+    prompt: z
+      .string()
+      .min(1)
+      .max(5000)
+      .describe("Positive prompt, up to 5000 characters"),
+    image_urls: z
+      .array(z.string().url())
+      .min(1)
+      .max(10)
+      .optional()
+      .describe(
+        "Reference image URLs; omit for text-to-image. Up to 3 on qwen3/qwen3-pro, up to 10 on qwen3-5 and qwen2-1",
+      ),
+    mask_url: z
+      .string()
+      .url()
+      .optional()
+      .describe("Qwen Image 2.1 only: optional inpainting mask URL"),
+    resolution: z
+      .enum(["1K", "2K"])
+      .default("1K")
+      .optional()
+      .describe("Output resolution"),
+    image_size: z
+      .enum([
+        "1:1",
+        "3:2",
+        "2:3",
+        "4:3",
+        "3:4",
+        "16:9",
+        "9:16",
+        "21:9",
+        "9:21",
+        "auto",
+      ])
+      .default("16:9")
+      .optional()
+      .describe(
+        "Output aspect ratio (sent as aspect_ratio on qwen2-1). qwen3/qwen3-pro accept 8 preset ratios; qwen3-5 adds auto; qwen2-1 adds 9:21 and auto",
+      ),
+    width: z
+      .number()
+      .int()
+      .optional()
+      .describe(
+        "Qwen Image 3.5 only: custom width with height, area 512x512 to 2048x2048",
+      ),
+    height: z
+      .number()
+      .int()
+      .optional()
+      .describe("Qwen Image 3.5 only: custom height, set together with width"),
+    n: z
+      .number()
+      .int()
+      .min(1)
+      .max(6)
+      .optional()
+      .describe("Qwen Image 3.5 only: number of images to generate, 1-6"),
+    output_format: z
+      .enum(["png", "jpeg", "webp"])
+      .optional()
+      .describe(
+        "Image format for qwen3/qwen3-pro (png, jpeg) and qwen2-1 (png, webp, jpeg)",
+      ),
+    prompt_extend: z
+      .boolean()
+      .default(true)
+      .optional()
+      .describe("Enable intelligent prompt rewriting"),
+    prompt_extend_mode: z
+      .enum(["agent", "direct"])
+      .optional()
+      .describe("Qwen Image 3.5 only: prompt rewriting method"),
+    enable_thinking: z
+      .boolean()
+      .optional()
+      .describe("Qwen Image 3.5 only: think during prompt rewriting"),
+    consistent_edit: z
+      .boolean()
+      .optional()
+      .describe(
+        "Qwen Image 3.5 image-to-image only: keep edits consistent with the first reference",
+      ),
+    force_rgba: z
+      .boolean()
+      .optional()
+      .describe(
+        "Qwen Image 3.5 only: force RGBA output; cannot combine with consistent_edit",
+      ),
+    watermark: z
+      .boolean()
+      .optional()
+      .describe("Qwen Image 3.5 only: add a visible watermark"),
+    background: z
+      .enum(["opaque", "transparent"])
+      .optional()
+      .describe("Qwen Image 2.1 only: background type"),
+    enhance_prompt: z
+      .boolean()
+      .optional()
+      .describe("Qwen Image 2.1 only: rewrite the prompt"),
+    nsfw_checker: z.boolean().optional().describe("Enable content filtering"),
+    negative_prompt: z
+      .string()
+      .max(5000)
+      .optional()
+      .describe("qwen3/qwen3-pro only: negative prompt"),
+    seed: z
+      .number()
+      .int()
+      .min(0)
+      .max(2147483647)
+      .optional()
+      .describe("Random seed"),
+    callBackUrl: z
+      .string()
+      .url()
+      .optional()
+      .describe("Optional callback URL, with KIE_AI_CALLBACK_URL fallback"),
+  })
+  .superRefine((data, ctx) => {
+    const add = (path: string[], message: string) =>
+      ctx.addIssue({ code: "custom", path, message });
+    const model = data.model ?? "qwen3";
+    const count = data.image_urls?.length ?? 0;
+    if (model === "qwen3" || model === "qwen3-pro") {
+      if (count > 3)
+        add(["image_urls"], "qwen3 and qwen3-pro accept up to 3 references");
+      if (data.image_size === "auto" || data.image_size === "9:21")
+        add(["image_size"], "qwen3 and qwen3-pro accept 8 preset ratios");
+      for (const key of [
+        "mask_url",
+        "width",
+        "height",
+        "n",
+        "prompt_extend_mode",
+        "enable_thinking",
+        "consistent_edit",
+        "force_rgba",
+        "watermark",
+        "background",
+        "enhance_prompt",
+      ] as const)
+        if (data[key] !== undefined)
+          add([key], `${key} is not supported by qwen3 and qwen3-pro`);
+      return;
+    }
+    if (model === "qwen3-5") {
+      if (count > 10)
+        add(["image_urls"], "qwen3-5 accepts up to 10 references");
+      if (data.image_size === "9:21")
+        add(["image_size"], "qwen3-5 does not support 9:21");
+      if ((data.width === undefined) !== (data.height === undefined))
+        add(["width"], "width and height must be set together");
+      if (data.width !== undefined && data.height !== undefined) {
+        const area = data.width * data.height;
+        if (area < 512 * 512 || area > 2048 * 2048)
+          add(
+            ["width"],
+            "width and height area must be between 512x512 and 2048x2048",
+          );
+        const ratio = data.width / data.height;
+        if (ratio < 1 / 8 || ratio > 8)
+          add(["width"], "width to height ratio must be between 1:8 and 8:1");
+      }
+      if (data.consistent_edit && count === 0)
+        add(["consistent_edit"], "consistent_edit requires image_urls");
+      if (data.consistent_edit && data.force_rgba)
+        add(
+          ["force_rgba"],
+          "force_rgba cannot be combined with consistent_edit",
+        );
+      for (const key of [
+        "mask_url",
+        "output_format",
+        "background",
+        "enhance_prompt",
+        "negative_prompt",
+      ] as const)
+        if (data[key] !== undefined)
+          add([key], `${key} is not supported by qwen3-5`);
+      return;
+    }
+    if (count > 10) add(["image_urls"], "qwen2-1 accepts up to 10 references");
+    if (data.mask_url && data.background === "transparent")
+      add(
+        ["mask_url"],
+        "mask_url cannot be combined with a transparent background",
+      );
+    if (data.background === "transparent" && data.output_format === "jpeg")
+      add(["output_format"], "A transparent background cannot use JPEG output");
+    for (const key of [
+      "width",
+      "height",
+      "n",
+      "prompt_extend_mode",
+      "enable_thinking",
+      "consistent_edit",
+      "force_rgba",
+      "watermark",
+      "negative_prompt",
+    ] as const)
+      if (data[key] !== undefined)
+        add([key], `${key} is not supported by qwen2-1`);
+  });
 
 export const MidjourneyGenerateSchema = z
   .object({
@@ -1724,11 +2682,16 @@ export const MidjourneyGenerateSchema = z
 
 export const GptImage2Schema = z
   .strictObject({
+    version: z
+      .enum(["2.5", "2.6"])
+      .default("2.5")
+      .optional()
+      .describe("GPT Image version: 2.5 (default) or 2.6"),
     model: z
-      .enum(["flare", "sunburst"])
+      .enum(["flare", "sunburst", "economy"])
       .default("flare")
       .optional()
-      .describe("GPT Image 2.5 variant; GPT Image 2 routing is removed"),
+      .describe("Variant: flare (default), sunburst, or economy (2.6 only)"),
     prompt: z
       .string()
       .min(1)
@@ -1752,9 +2715,16 @@ export const GptImage2Schema = z
         "2:3",
         "4:3",
         "3:4",
+        "5:4",
+        "4:5",
         "16:9",
         "9:16",
+        "2:1",
+        "1:2",
         "21:9",
+        "9:21",
+        "3:1",
+        "1:3",
         "27:16",
         "16:27",
         "9:8",
@@ -1765,13 +2735,63 @@ export const GptImage2Schema = z
       .describe("Image aspect ratio"),
     resolution: z
       .enum(["1K", "2K", "4K"])
-      .default("1K")
       .optional()
-      .describe("Output resolution"),
+      .describe(
+        "Output resolution (default 1K for 2.5 and 2.6 Flare/Sunburst)",
+      ),
     background: z
       .enum(["transparent", "opaque", "auto"])
       .optional()
       .describe("Image background"),
+    quality: z
+      .enum(["low", "medium", "high", "xhigh", "max", "auto"])
+      .optional()
+      .describe("GPT Image 2.6 flare/sunburst only: image quality"),
+    output_format: z
+      .enum(["png", "jpeg", "webp", "gif", "svg"])
+      .optional()
+      .describe("GPT Image 2.6 output format"),
+    complexity: z
+      .enum(["low", "medium", "high"])
+      .optional()
+      .describe("GPT Image 2.6 flare/sunburst only: planning complexity"),
+    moderation: z
+      .enum(["auto", "low"])
+      .optional()
+      .describe("GPT Image 2.6 flare/sunburst only: audit intensity"),
+    output_compression: z
+      .number()
+      .int()
+      .min(0)
+      .max(100)
+      .optional()
+      .describe("GPT Image 2.6 flare/sunburst only: JPEG/WEBP compression"),
+    size: z
+      .string()
+      .optional()
+      .describe("GPT Image 2.6 flare/sunburst only: requested size"),
+    frame_count: z
+      .union([z.number().int().min(2).max(64), z.literal("auto")])
+      .optional()
+      .describe("GPT Image 2.6 only: animation frame count"),
+    frame_duration_ms: z
+      .number()
+      .int()
+      .min(20)
+      .max(2000)
+      .optional()
+      .describe("GPT Image 2.6 only: frame duration in milliseconds"),
+    svg: z
+      .record(z.string(), z.unknown())
+      .optional()
+      .describe("GPT Image 2.6 flare/sunburst only: SVG output options"),
+    mask_url: z
+      .string()
+      .url()
+      .optional()
+      .describe(
+        "GPT Image 2.6 flare/sunburst image-to-image only: redraw mask URL",
+      ),
     callBackUrl: z
       .string()
       .url()
@@ -1780,15 +2800,79 @@ export const GptImage2Schema = z
         "Optional: URL for task completion notifications (uses KIE_AI_CALLBACK_URL env var if not provided)",
       ),
   })
-  .refine(
-    (data) =>
-      !["27:16", "16:27", "9:8", "8:9"].includes(data.aspect_ratio ?? "auto") ||
-      (data.resolution ?? "1K") === "1K",
-    {
-      message: "27:16, 16:27, 9:8 and 8:9 support 1K only",
-      path: ["resolution"],
-    },
-  );
+  .superRefine((data, ctx) => {
+    const add = (path: string[], message: string) =>
+      ctx.addIssue({ code: "custom", path, message });
+    const version = data.version ?? "2.5";
+    const variant = data.model ?? "flare";
+    const mode = data.input_urls?.length ? "image-to-image" : "text-to-image";
+
+    if (version === "2.5") {
+      if (variant === "economy")
+        add(["model"], "economy is only available on GPT Image 2.6");
+      for (const key of [
+        "quality",
+        "output_format",
+        "complexity",
+        "moderation",
+        "output_compression",
+        "size",
+        "frame_count",
+        "frame_duration_ms",
+        "svg",
+        "mask_url",
+      ] as const)
+        if (data[key] !== undefined)
+          add([key], `${key} is only supported by GPT Image 2.6`);
+      if (
+        ["27:16", "16:27", "9:8", "8:9"].includes(
+          data.aspect_ratio ?? "auto",
+        ) &&
+        (data.resolution ?? "1K") !== "1K"
+      )
+        add(["resolution"], "27:16, 16:27, 9:8 and 8:9 support 1K only");
+      return;
+    }
+
+    if (variant === "economy") {
+      if (mode !== "image-to-image" && data.input_urls !== undefined)
+        add(["input_urls"], "Provide at least one input URL");
+      if (
+        data.aspect_ratio &&
+        ["auto", "1:1", "16:9", "9:16", "3:2", "2:3", "21:9", "4:3"].includes(
+          data.aspect_ratio,
+        ) === false
+      )
+        add(
+          ["aspect_ratio"],
+          "Economy supports auto, 1:1, 16:9, 9:16, 3:2, 2:3, 21:9, 4:3",
+        );
+      if (data.output_format && !["png", "gif"].includes(data.output_format))
+        add(["output_format"], "Economy supports png or gif output");
+      for (const key of [
+        "resolution",
+        "quality",
+        "complexity",
+        "moderation",
+        "output_compression",
+        "size",
+        "svg",
+        "mask_url",
+      ] as const)
+        if (data[key] !== undefined)
+          add([key], `${key} is not supported by GPT Image 2.6 Economy`);
+      if (
+        typeof data.frame_count === "number" &&
+        ![4, 9, 16, 25, 36, 64].includes(data.frame_count)
+      )
+        add(
+          ["frame_count"],
+          "Economy frame_count supports auto, 4, 9, 16, 25, 36, or 64",
+        );
+    } else if (data.mask_url && !data.input_urls?.length) {
+      add(["mask_url"], "mask_url requires input_urls");
+    }
+  });
 
 // TypeScript types
 export type NanoBananaImageRequest = z.infer<typeof NanoBananaImageSchema>;
@@ -2118,9 +3202,21 @@ export type KlingVideoRequest = z.infer<typeof KlingVideoSchema>;
 // MiniMax H3 (Hailuo 03) video generation.
 export const HailuoVideoSchema = z
   .object({
+    model: z
+      .enum([
+        "minimax-h3",
+        "hailuo/2-3-image-to-video-standard",
+        "hailuo/2-3-image-to-video-pro",
+      ])
+      .default("minimax-h3")
+      .optional()
+      .describe(
+        "Model: minimax-h3 (default, MiniMax H3) or Hailuo 2.3 image-to-video standard/pro",
+      ),
     prompt: z
       .string()
       .min(1)
+      .max(5000)
       .describe("Text prompt describing the desired video content"),
     imageUrl: z
       .string()
@@ -2161,11 +3257,10 @@ export const HailuoVideoSchema = z
         "Reference audio URLs for reference-to-video mode (up to 3 audio files).",
       ),
     duration: z
-      .number()
-      .int()
-      .min(4)
-      .max(15)
-      .describe("Video duration in seconds (4-15)."),
+      .union([z.number().int().min(4).max(15), z.enum(["6", "10"])])
+      .describe(
+        "Video duration. MiniMax H3 uses 4-15 seconds; Hailuo 2.3 uses 6 or 10 seconds",
+      ),
     aspectRatio: z
       .enum(["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"])
       .optional()
@@ -2173,11 +3268,15 @@ export const HailuoVideoSchema = z
         "Output aspect ratio. Required for text-to-video; reference-to-video also supports adaptive.",
       ),
     resolution: z
-      .enum(["768p"])
+      .enum(["768p", "768P", "1080P"])
       .optional()
       .describe(
-        "Reference-to-video output resolution. 768p has a verified rate-card formula.",
+        "MiniMax H3 reference-to-video uses 768p; Hailuo 2.3 requires 768P or 1080P",
       ),
+    nsfw_checker: z
+      .boolean()
+      .optional()
+      .describe("Hailuo 2.3 only: enable additional content filtering"),
     callBackUrl: z
       .string()
       .url()
@@ -2188,6 +3287,40 @@ export const HailuoVideoSchema = z
   })
   .strict()
   .superRefine((data, ctx) => {
+    const add = (path: string[], message: string) =>
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path, message });
+    const model = data.model ?? "minimax-h3";
+    if (model !== "minimax-h3") {
+      if (!data.imageUrl) add(["imageUrl"], "Hailuo 2.3 requires imageUrl");
+      if (data.endImageUrl !== undefined)
+        add(["endImageUrl"], "Hailuo 2.3 does not accept endImageUrl");
+      for (const key of [
+        "referenceImageUrls",
+        "referenceVideoUrls",
+        "referenceAudioUrls",
+        "aspectRatio",
+      ] as const)
+        if (data[key] !== undefined)
+          add([key], `${key} is not supported by Hailuo 2.3`);
+      if (
+        typeof data.duration !== "number" &&
+        !["6", "10"].includes(data.duration)
+      )
+        add(["duration"], "Hailuo 2.3 duration must be 6 or 10");
+      if (typeof data.duration === "number" && ![6, 10].includes(data.duration))
+        add(["duration"], "Hailuo 2.3 duration must be 6 or 10");
+      if (data.resolution !== "768P" && data.resolution !== "1080P")
+        add(["resolution"], "Hailuo 2.3 requires resolution 768P or 1080P");
+      if (Number(data.duration) === 10 && data.resolution === "1080P")
+        add(["duration"], "Hailuo 2.3 does not support 10 seconds at 1080P");
+      return;
+    }
+    if (data.nsfw_checker !== undefined)
+      add(["nsfw_checker"], "nsfw_checker is only supported by Hailuo 2.3");
+    if (typeof data.duration !== "number")
+      add(["duration"], "MiniMax H3 duration must be a number");
+    if (data.resolution === "1080P")
+      add(["resolution"], "MiniMax H3 only supports 768p");
     const hasReferenceInputs = Boolean(
       data.referenceImageUrls?.length ||
         data.referenceVideoUrls?.length ||
@@ -2365,6 +3498,7 @@ export interface TaskRecord {
     | "nano-banana-edit"
     | "nano-banana-image"
     | "veo3"
+    | "veo-3-1"
     | "suno"
     | "suno-v6"
     | "wan-image"
@@ -2392,6 +3526,32 @@ export interface TaskRecord {
     | "happyhorse-video"
     | "omnihuman-video"
     | "gemini-omni-video"
+    | "flux3-image"
+    | "gemini-tts"
+    | "happywan-video"
+    | "ideogram-image"
+    | "image-upscaler"
+    | "kling-3-turbo-video"
+    | "kling-4-video"
+    | "kling-image"
+    | "kling-motion-control"
+    | "kling-o3-video"
+    | "longcat-avatar"
+    | "ltx-video"
+    | "magi-video"
+    | "minimax-h3-image"
+    | "muse-image"
+    | "muse-video"
+    | "nemotron-transcribe"
+    | "nsfw-moderation"
+    | "pixverse-video"
+    | "seed-audio"
+    | "seed3d"
+    | "suno-music-api"
+    | "video-upscaler"
+    | "vidu-video"
+    | "volcengine-lip-sync"
+    | "wan-2-7-video"
     | "mcp-task";
   status: "pending" | "processing" | "completed" | "failed";
   created_at: string;
@@ -2627,15 +3787,74 @@ export const WaitForTaskSchema = z.object({
 export type WaitForTaskRequest = z.infer<typeof WaitForTaskSchema>;
 
 export const Veo3Get1080pVideoSchema = z.object({
-  task_id: z.string().min(1).describe("Veo3 task ID to get 1080p video for"),
+  task_id: z
+    .string()
+    .min(1)
+    .describe("Veo 3.1 task ID to get a 1080p video for"),
   index: z
     .number()
     .int()
     .min(0)
     .optional()
     .describe("Video index (optional, for multiple video results)"),
+  callBackUrl: z
+    .string()
+    .url()
+    .optional()
+    .describe("Optional callback URL for the 1080p upgrade task"),
 });
 export type Veo3Get1080pVideoRequest = z.infer<typeof Veo3Get1080pVideoSchema>;
+
+export const Veo3ExtendVideoSchema = z.object({
+  task_id: z
+    .string()
+    .min(1)
+    .describe("Task ID of the video generation to extend"),
+  prompt: z
+    .string()
+    .min(1)
+    .max(2000)
+    .describe("Prompt describing how the video should continue"),
+  model: z
+    .enum(["lite"])
+    .default("lite")
+    .optional()
+    .describe(
+      "Extension tier. lite is the only available tier since 2026-12-09; fast and quality were retired",
+    ),
+  seeds: z
+    .number()
+    .int()
+    .min(10000)
+    .max(99999)
+    .optional()
+    .describe("Random seed, 10000-99999"),
+  watermark: z.string().max(100).optional().describe("Optional watermark text"),
+  callBackUrl: z
+    .string()
+    .url()
+    .optional()
+    .describe("Optional callback URL for the extension task"),
+});
+export type Veo3ExtendVideoRequest = z.infer<typeof Veo3ExtendVideoSchema>;
+
+export const Veo3Get4kVideoSchema = z.object({
+  task_id: z.string().min(1).describe("Veo 3.1 task ID to get a 4K video for"),
+  index: z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe("Video index (optional, for multiple video results)"),
+  callBackUrl: z
+    .string()
+    .url()
+    .optional()
+    .describe("Optional callback URL for the 4K upgrade task"),
+});
+export type Veo3Get4kVideoRequest = z.infer<typeof Veo3Get4kVideoSchema>;
+
+export * from "./schemas/index.js";
 
 export interface KieAiConfig {
   apiKey: string;

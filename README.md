@@ -28,7 +28,7 @@ The MCP server and the CLI are generated from the same tool registry, so both ex
 
 - **MCP server**: `@felores/kie-ai-mcp-server`, for Claude Desktop and other MCP clients. See **Quick Start** below.
 - **CLI**: `@felores/kie-cli` (binary `kie-cli`), for the terminal, no MCP client needed: `npm i -g @felores/kie-cli`, then `kie-cli --help`. See [`packages/cli/README.md`](packages/cli/README.md).
-- **OpenAI transport**: `@felores/kie-ai-openai-server`, a loopback HTTP server for selected image/video models. Version 0.8 upgrades GPT Image to 2.5 Flare, Qwen to Qwen3, and HappyHorse to 1.1 while preserving compatibility IDs. See [`docs/openai-transport.md`](docs/openai-transport.md).
+- **OpenAI transport**: `@felores/kie-ai-openai-server`, a loopback HTTP server for selected image/video models. Version 0.12.0 updates the Veo adapter to the Veo 3.1 jobs contract and keeps compatibility IDs for the other selected adapters. See [`docs/openai-transport.md`](docs/openai-transport.md).
 
 The MCP server runs locally over **stdio** by default, and can also run as a **remote HTTP service** (Streamable HTTP) so one shared instance serves many clients over the network. It ships with a **Dockerfile and a Coolify compose file** for one-step self-hosting ([deploy guide](docs/DEPLOY_HTTP.md)). See the **Remote / HTTP transport** section below.
 
@@ -181,28 +181,31 @@ A unified, always-current catalog organized by job:
 | Model | Best for | Tool |
 | --- | --- | --- |
 | **ByteDance Seedance 2.5** | Multimodal references, experimental semantic task continuation, first/last-frame control, and native audio | `bytedance_seedance_video` |
-| **Kling 3.0** | Multi-shot videos and native audio | `kling_video` |
-| **Google Veo 3 / 3.1** | Cinematic generation with synchronized audio and 1080p output | `veo3_generate_video` |
-| **Gemini Omni** | Videos with reusable characters and voices | `gemini_omni` |
-| **MiniMax H3 (Hailuo 03)** | Text, first/last-frame, and multimodal reference-to-video | `hailuo_video` |
-| **Wan 3.0 / Prime** and **HappyHorse 1.1** | Multimodal references and video generation | `wan_video`, `happyhorse_video` |
+| **Kling 3.0 / 4.0 / 4.5 Preview / O3 / Turbo** | Multi-shot videos, native audio, keyframes, references, and motion control | `kling_video`, `kling_video_4`, `kling_o3_video`, `kling_3_turbo_video`, `kling_motion_control` |
+| **Google Veo 3.1** | `veo-3-1` with `veo3_lite`, 720p/1080p/4k, first/last frames, reference-to-video, extend, and upgrades | `veo3_generate_video`, `veo3_extend_video`, `veo3_get_1080p_video`, `veo3_get_4k_video` |
+| **Gemini Omni / Flash 1.1 / 1.2** | Videos with reusable characters and voices, plus extend | `gemini_omni` |
+| **MiniMax H3 (Hailuo 03)** and **Hailuo 2.3** | Text, first/last-frame, reference-to-video, and Hailuo 2.3 image-to-video | `hailuo_video` |
+| **Wan 3.0 / Prime**, **Wan 2.7 Video**, and **HappyHorse / HappyWan** | Multimodal references, video edit, and video generation | `wan_video`, `wan_27_video`, `happyhorse_video`, `happywan_video` |
+| **LTX 2.5**, **PixVerse V7 / V6 Max**, **Vidu Q4**, **MAGI-2**, and **Muse Video 2.0** | Additional text, image, reference, and audio-driven video families | `ltx_video`, `pixverse_video`, `vidu_video`, `magi_video`, `muse_video` |
 
 ### Video editing and avatars
 
 - **Runway Aleph**: video-to-video transformation and editing
 - **Midjourney** and **Grok Imagine**: image-to-video, stylized generation, and Grok Imagine Image 2.0 image editing
 - **Wan Animate**: character animation and replacement
-- **OmniHuman 1.5**, **Kling Avatar**, and **InfiniTalk**: talking avatars and lip sync
+- **OmniHuman 1.5 / 2.0**, **Kling Avatar**, **LongCat Avatar 1.6**, **Volcengine lip sync**, and **InfiniTalk**: talking avatars and lip sync
 
 ### Image generation and editing
 
-- **Nano Banana 2 / Lite**, **GPT Image 2.5**, **Seedream 5 Pro / Flash**, **Qwen3 / Pro**, **Wan 2.7 Image / Pro**, **Flux Kontext / Flux 2**, and **Z-Image**: generation and image editing
-- **Ideogram**, **Recraft**, and **Topaz**: reframing, background removal, and upscaling
+- **Nano Banana 2 / Lite / 2.1 / 3 / Pro**, **GPT Image 2.5 / 2.6**, **Seedream 5 Pro / Flash / 5.5 / 4.5**, **Qwen3 / Pro / 3.5 / 2.1**, **Wan 2.7 Image / Pro**, **Flux Kontext / Flux 2 / Flux 3**, **Kling Image 4.0**, **MiniMax H3 Image**, **Muse Image 2.0**, and **Z-Image**: generation and image editing
+- **Ideogram V3 / Character / 4.6**, **Recraft**, and **Topaz**: generation, reframing, background removal, and upscaling
+- **Seed3D 3.0** (`seed3d`): image-to-3D and mesh texturing
 
 ### Audio
 
-- **Suno V6 / Mini / Wild**: music generation with lyrics, personas, media references, and custom duration control
-- **ElevenLabs**: text-to-speech and sound effects
+- **Suno V6 / Mini / Wild / V6.1**: music generation plus 23 Music API operations (extend, cover, vocals, stems, lyrics, MIDI, music video, sounds, speech, persona, voice) through `suno_generate_music` and `suno_music_api`
+- **ElevenLabs Turbo 2.5 / Multilingual v2 / V4 / V4 Turbo / V3 dialogue**: text-to-speech, multi-speaker dialogue, and sound effects
+- **Seed Audio 1.5**, **Gemini TTS**, and **Nemotron 3.5 Transcribe**: audio generation, dubbing, separation, multi-speaker TTS, and transcription
 
 Each tool features **smart mode detection**: one tool handles generate / edit / upscale based on the parameters you pass.
 
@@ -222,6 +225,12 @@ Beyond tools, the MCP server exposes (all generated from the registry, so they n
 ## What's new in MCP 5.6.2
 
 - Completed task results now carry `result_urls` in structured content, so clients that read structured content receive the output URLs from `wait_for_task`.
+
+## What's new in MCP 5.7.0 / CLI 0.15.0 / OpenAI transport 0.12.0
+
+- Added 28 tools and updated existing image, video, and audio tools for every Kie.ai model added or changed since 2026-10-04, including Nano Banana 3 / 2.1 / Pro, Seedream 5.5 / 4.5, GPT Image 2.6, Qwen Image 3.5 / 2.1, Flux 3, Kling 4.x / O3 / Turbo / motion control, LTX 2.5, PixVerse V7, Vidu Q4, MAGI-2, Muse Image/Video 2.0, HappyWan, Seed Audio 1.5, Gemini TTS, Nemotron Transcribe, Suno Music API, Seed3D 3.0, and upscalers.
+- Veo 3.1 now uses the unified jobs endpoint with model `veo-3-1` and the `veo3_lite` tier; `veo3` and `veo3_fast` are retired. `veo3_get_1080p_video` now returns an upgrade task_id, and `veo3_get_4k_video` and `veo3_extend_video` are new.
+- All unverified prices remain `unknown`.
 
 ## What's new in MCP 5.6.1
 

@@ -86,11 +86,32 @@ export class KieAiMcpServer {
       "topaz_upscale_image",
       "recraft_remove_background",
       "ideogram_reframe",
+      "flux3_image",
+      "kling_image",
+      "minimax_h3_image",
+      "ideogram_image",
+      "muse_image",
+      "image_upscaler",
       "midjourney_generate", // Also generates images (6 modes: txt2img, img2img, style ref, omni ref, video SD/HD)
     ],
     video: [
       "veo3_generate_video",
       "veo3_get_1080p_video",
+      "veo3_get_4k_video",
+      "veo3_extend_video",
+      "ltx_video",
+      "pixverse_video",
+      "vidu_video",
+      "magi_video",
+      "muse_video",
+      "happywan_video",
+      "longcat_avatar",
+      "volcengine_lip_sync",
+      "wan_27_video",
+      "kling_video_4",
+      "kling_o3_video",
+      "kling_motion_control",
+      "kling_3_turbo_video",
       "bytedance_seedance_video",
       "wan_video",
       "wan_animate",
@@ -103,7 +124,15 @@ export class KieAiMcpServer {
       "kling_avatar", // Kuaishou talking avatar video generator
       "midjourney_generate", // Also generates videos (mj_video, mj_video_hd modes)
     ],
-    audio: ["suno_generate_music", "elevenlabs_tts", "elevenlabs_ttsfx"],
+    audio: [
+      "suno_generate_music",
+      "suno_music_api",
+      "elevenlabs_tts",
+      "elevenlabs_ttsfx",
+      "seed_audio",
+      "gemini_tts",
+      "nemotron_transcribe",
+    ],
     utility: KieAiMcpServer.UTILITY_TOOLS,
   };
 
@@ -112,7 +141,7 @@ export class KieAiMcpServer {
   // a tool missing from it can still run, it just isn't selectable by category.
   private static readonly ALL_TOOLS = TOOL_REGISTRY.map((t) => t.name);
 
-  static readonly VERSION = "5.6.2";
+  static readonly VERSION = "5.7.0";
 
   constructor() {
     // Initialize client with config from environment
@@ -864,16 +893,10 @@ export class KieAiMcpServer {
     // For now, we'll return simulated status based on typical availability
     const models = [
       {
-        name: "veo3",
+        name: "veo-3-1",
         status: "available",
         category: "video",
         quality: "premium",
-      },
-      {
-        name: "veo3_fast",
-        status: "available",
-        category: "video",
-        quality: "standard",
       },
       {
         name: "bytedance_seedance",
@@ -1143,9 +1166,11 @@ The system automatically detects user intent:
   - Frame inputs and multimodal references cannot be combined.
   - The official example uses \`resolution: "720p"\` and \`duration: 15\`; no defaults are imposed by this server.
 
-- **Veo3**:
-  - Default: \`model: "veo3_fast"\`
-  - High Quality: \`model: "veo3"\`
+- **Veo 3.1** (\`veo3_generate_video\`):
+  - Model: \`veo-3-1\`, tier \`veo3_lite\` (only tier available since 2026-12-09)
+  - Resolution: \`720p\` (default), \`1080p\`, or \`4k\`
+  - Duration: \`4\`, \`6\`, or \`8\` seconds; reference-to-video requires 1-3 images and 8 seconds
+  - Extend and 1080p/4K upgrades return a new task_id to poll
 
 - **Wan Video**:
   - Default: \`resolution: "1080P"\`, \`aspect_ratio: "adaptive"\`
@@ -1291,7 +1316,7 @@ These guidelines ensure optimal balance between quality requirements and cost ma
 
 | Model | Max Resolution | Quality Modes | Duration | Speed | Key Strengths |
 |-------|---------------|---------------|----------|-------|---------------|
-| **Google Veo3** | 1080p | veo3/veo3_fast | Default | Medium | Premium cinematic quality, 1080p support |
+| **Google Veo 3.1** | 4K | veo3_lite | 4/6/8s | Medium | Text, first/last frames, reference-to-video, extend, 4K upgrade |
 | **ByteDance Seedance 2.5** | Example: 720p | Single model | Example: 15s | Medium | Text, first/last frames, or multimodal refs |
 | **Wan Video 3.0** | 480P-1080P | Multimodal | 2-30s | Flexible | References, keyframes, documents, webpages |
 | **Runway Aleph** | 1080p | Single | Source | Medium | Video-to-video editing, style transfer |
@@ -1310,7 +1335,7 @@ These guidelines ensure optimal balance between quality requirements and cost ma
 
 ## Use Case Recommendations
 
-- **Cinematic/Premium Content**: Veo3 (model: "veo3")
+- **Cinematic/Premium Content**: Veo 3.1 (model: "veo3_lite")
 - **Professional/Commercial**: ByteDance Seedance 2.5
 - **Multimodal/Long-form**: Wan Video 3.0
 - **Multimodal (refs + audio)**: ByteDance Seedance 2.5 with reference URLs
@@ -1325,7 +1350,7 @@ These guidelines ensure optimal balance between quality requirements and cost ma
 - **Multimodal Refs**: Seedance 2.5 and Wan 3.0 (reference_image_urls, reference_video_urls, reference_audio_urls)
 
 ### Quality Control
-- **Veo3**: model selection (veo3 vs veo3_fast)
+- **Veo 3.1**: generationType (text, first/last frames, reference-to-video), resolution, duration
 - **Seedance 2.5**: one fixed model with optional resolution
 - **Wan**: resolution parameter only
 - **Runway**: implicit (no quality settings)
@@ -1354,18 +1379,18 @@ These guidelines ensure optimal balance between quality requirements and cost ma
 - Upgrade to: Pro versions plus each model's documented 1080 tier
 - ByteDance: \`"resolution": "1080p"\`
 - Wan Video: \`"resolution": "1080P"\`
-- Veo3: \`model: "veo3"\`
+- Veo 3.1: \`"resolution": "1080p"\`
 
 #### **When User Says "high quality in 720p"**
 - Upgrade to: Pro versions while keeping each model's documented 720 tier
 - ByteDance: \`"resolution": "720p"\`
 - Wan Video: \`"resolution": "720P"\`
-- Veo3: \`model: "veo3"\`
+- Veo 3.1: \`"resolution": "720p"\`
 
 #### **When User Says "fast" or "quick"**
 - Keep: Lite versions with each model's documented 720 tier
 - ByteDance: \`quality: "lite"\` + \`"resolution": "720p"\`
-- Veo3: \`model: "veo3_fast"\` + \`"resolution": "720p"\`
+- Veo 3.1: \`"resolution": "720p"\`
 
 ## 💰 Cost Impact Matrix
 

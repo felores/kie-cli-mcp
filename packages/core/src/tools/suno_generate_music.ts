@@ -4,7 +4,7 @@ import type { ToolContext, ToolDef, ToolResult } from "./types.js";
 export const sunoGenerateMusicTool: ToolDef<typeof SunoGenerateSchema> = {
   name: "suno_generate_music",
   description:
-    "Generate music using Suno V6, V6 Mini, or V6 Wild with lyrics, style, personas, and non-custom media references. Older versions are removed.",
+    "Generate music using Suno V6, V6 Mini, V6 Wild, V6_1, or V6_1 Wild with lyrics, style, personas, MIDI references, Max Mode, and non-custom media references. Older versions are removed.",
   category: "audio",
   schema: SunoGenerateSchema,
   async run(args, ctx: ToolContext): Promise<ToolResult> {

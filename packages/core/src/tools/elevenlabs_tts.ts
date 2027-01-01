@@ -5,7 +5,7 @@ import type { ToolContext, ToolDef, ToolResult } from "./types.js";
 export const elevenlabsTtsTool: ToolDef<typeof ElevenLabsTTSSchema> = {
   name: "elevenlabs_tts",
   description:
-    "Generate speech from text using ElevenLabs TTS models (Turbo 2.5 by default, with optional Multilingual v2 support)",
+    "Generate speech with ElevenLabs TTS: Turbo 2.5 (default), Multilingual v2, V4, V4 Turbo with multi-speaker dialogue and audio effects, or V3 text-to-dialogue",
   category: "audio",
   schema: ElevenLabsTTSSchema,
   async run(args, ctx: ToolContext): Promise<ToolResult> {
@@ -25,8 +25,18 @@ export const elevenlabsTtsTool: ToolDef<typeof ElevenLabsTTSSchema> = {
           status: "pending",
         });
 
-        const model =
-          request.model === "multilingual" ? "Multilingual v2" : "Turbo 2.5";
+        const modelLabel: Record<string, string> = {
+          turbo: "Turbo 2.5",
+          multilingual: "Multilingual v2",
+          v4: "V4",
+          "v4-turbo": "V4 Turbo",
+          "v3-dialogue": "V3 Dialogue",
+        };
+        const model = modelLabel[request.model ?? "turbo"] ?? "Turbo 2.5";
+        const textPreview = request.text
+          ? request.text.substring(0, 100) +
+            (request.text.length > 100 ? "..." : "")
+          : `${request.dialogue?.length ?? 0} dialogue segments`;
 
         return {
           content: [
@@ -39,13 +49,16 @@ export const elevenlabsTtsTool: ToolDef<typeof ElevenLabsTTSSchema> = {
                   message: `ElevenLabs TTS (${model}) generation task created successfully`,
                   parameters: {
                     model: model,
-                    text:
-                      request.text.substring(0, 100) +
-                      (request.text.length > 100 ? "..." : ""),
+                    text: textPreview,
                     voice: request.voice || "James",
-                    speed: request.speed || 1,
-                    stability: request.stability || 0.5,
-                    similarity_boost: request.similarity_boost || 0.75,
+                    ...(request.dialogue?.length
+                      ? { dialogue_segments: request.dialogue.length }
+                      : {}),
+                    stability: request.stability ?? 0.5,
+                    similarity_boost: request.similarity_boost ?? 0.75,
+                    ...(request.audio_effects
+                      ? { audio_effects: request.audio_effects }
+                      : {}),
                     ...(request.model === "multilingual" && {
                       previous_text: request.previous_text || "None",
                       next_text: request.next_text || "None",
@@ -74,9 +87,13 @@ export const elevenlabsTtsTool: ToolDef<typeof ElevenLabsTTSSchema> = {
     } catch (error) {
       if (error instanceof z.ZodError) {
         return ctx.formatError("elevenlabs_tts", error, {
-          text: "Required: The text to convert to speech (max 5000 characters)",
+          text: "Single-speaker text: required for turbo, multilingual, and V4 without dialogue (max 5000 on turbo/multilingual, 10000 on V4)",
           model:
-            "Optional: TTS model - turbo (faster, default) or multilingual (supports context)",
+            "Optional: turbo (default), multilingual, v4, v4-turbo, or v3-dialogue",
+          dialogue:
+            "Optional multi-speaker segments: array of { text, voice } with up to 3 different voices; v3-dialogue requires it (max 5000 chars combined) and V4 allows 10000",
+          audio_effects:
+            "V4 and V4 Turbo only: optional filter_preset_id, background_noise_id, environment_id, distance, send_level, pan",
           voice:
             "Optional: Kie.ai voice ID (default: James). The names Aria, Laura, Callum, Liam, and Brian are accepted as aliases.",
           stability: "Optional: Voice stability (0-1, default: 0.5)",
@@ -96,8 +113,9 @@ export const elevenlabsTtsTool: ToolDef<typeof ElevenLabsTTSSchema> = {
       }
 
       return ctx.formatError("elevenlabs_tts", error, {
-        text: "Required: The text to convert to speech (max 5000 characters)",
-        model: "Optional: TTS model - turbo (default) or multilingual",
+        text: "Single-speaker text (or provide dialogue)",
+        model:
+          "Optional: turbo (default), multilingual, v4, v4-turbo, or v3-dialogue",
         voice: "Optional: Kie.ai voice ID (default: James)",
         callBackUrl: "Optional: URL for task completion notifications",
       });

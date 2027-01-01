@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## MCP 5.7.0 / CLI 0.15.0 / OpenAI transport 0.12.0 - 2027-01-01
+
+### Added
+- 28 new tools across image, video, audio, and utility categories: `flux3_image`, `kling_image`, `minimax_h3_image`, `ideogram_image`, `muse_image`, `ltx_video`, `pixverse_video`, `vidu_video`, `magi_video`, `muse_video`, `happywan_video`, `longcat_avatar`, `volcengine_lip_sync`, `wan_27_video`, `seed_audio`, `gemini_tts`, `nemotron_transcribe`, `suno_music_api`, `seed3d`, `image_upscaler`, `video_upscaler`, `nsfw_moderation`, `kling_video_4`, `kling_o3_video`, `kling_motion_control`, `kling_3_turbo_video`, `veo3_extend_video`, and `veo3_get_4k_video`.
+- New model versions in existing tools: Nano Banana 2.1, 3, and Pro plus Nano Banana 3 layer decomposition, segment, and upscale; Seedream 5.5 and 4.5; GPT Image 2.6 Flare, Sunburst, and Economy; Qwen Image 3.5 and 2.1; Kling 3.0 Turbo and motion control; ElevenLabs V4, V4 Turbo, and V3 dialogue; Suno V6_1, V6_1 Wild, MIDI references, and Max Mode; Gemini Omni Flash 1.1 and 1.2 plus extend; OmniHuman 2.0; Hailuo 2.3; Grok Imagine Video 1.5 Preview, extend, and segment map.
+- Suno Music API operations (23 routes) through `suno_music_api`, including extend, cover, vocals, stems, lyrics, MIDI, music video, sounds, speech, mashup, persona, and custom voice flows.
+- Source-backed catalog entries, documentation in `docs/kie/`, and focused routing tests for every added model family.
+
+### Changed
+- Veo 3.1 now uses the unified jobs endpoint (`POST /api/v1/jobs/createTask`, model `veo-3-1`) with `veo3_lite` as the only available tier since 2026-12-09. `veo3` and `veo3_fast` are retired. New inputs: resolution (720p/1080p/4k), duration (4/6/8), and generation type (text, first/last frames, reference-to-video).
+- `veo3_get_1080p_video` now creates a jobs upgrade task (`veo/get-1080p-video`) and returns a task_id to poll instead of returning a synchronous result URL. `veo3_get_4k_video` and `veo3_extend_video` are new tools.
+- Updated `nano_banana_image`, `bytedance_seedream_image`, `gpt_image`, `qwen_image`, `elevenlabs_tts`, `suno_generate_music`, `gemini_omni`, `omnihuman_video`, `hailuo_video`, and `grok_imagine` for the model versions listed above.
+- OpenAI transport 0.12.0 updates the Veo adapter to the Veo 3.1 jobs contract and excludes the new media tools that are outside the OpenAI route contract.
+- All unverified prices remain `unknown`; no unverified rate-card formulas were added.
+
+### Breaking
+- `veo3_generate_video` rejects `model: "veo3"` and `model: "veo3_fast"`; use `veo3_lite`.
+- `veo3_get_1080p_video` returns a task_id and must be polled like other generation tools.
+
 ## MCP 5.6.2 - 2026-11-01
 
 ### Fixed

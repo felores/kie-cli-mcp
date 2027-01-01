@@ -632,8 +632,8 @@ export const OPENAI_ADAPTER_REGISTRY = [
     toolName: "veo3_generate_video",
     mediaType: "video",
     ownedBy: "kie.ai",
-    apiType: "veo3",
-    statusStrategy: "veo",
+    apiType: "veo-3-1",
+    statusStrategy: "jobs",
     allowedResultHosts: resultHosts,
     resultHostEvidenceUrl: "https://docs.kie.ai/veo3-api/quickstart",
     cardinality: oneVideo,
@@ -646,8 +646,8 @@ export const OPENAI_ADAPTER_REGISTRY = [
       evidenceUrl: "https://docs.kie.ai/veo3-api/quickstart",
     },
     operations: ["text-to-video", "image-to-video"],
-    presets: { veo3: null, veo3_fast: null },
-    defaultPreset: "veo3",
+    presets: { veo3_lite: null },
+    defaultPreset: "veo3_lite",
     normalizeSubmission: (input: VideoSubmissionInput) => {
       if (input.duration !== undefined) {
         throw new Error(
@@ -670,9 +670,8 @@ export const OPENAI_ADAPTER_REGISTRY = [
       return Veo3GenerateSchema.parse({
         prompt: input.prompt,
         ...(imageUrls.length ? { imageUrls } : {}),
-        model: input.preset ?? "veo3",
+        model: input.preset ?? "veo3_lite",
         aspectRatio: input.aspectRatio ?? "16:9",
-        enableFallback: false,
         enableTranslation: true,
         ...(input.callbackUrl ? { callBackUrl: input.callbackUrl } : {}),
       });
@@ -1007,6 +1006,32 @@ export const OPENAI_EXCLUSIONS: Readonly<Record<string, string>> = {
   kling_avatar: "avatar workflow requires image and audio contracts",
   omnihuman_video: "avatar workflow requires image and audio contracts",
   gemini_omni: "mixed character, voice, and video workflow",
+  veo3_extend_video: "video extension workflow is outside the OpenAI route",
+  veo3_get_4k_video: "4K upgrade task is outside the OpenAI route",
+  veo3_get_1080p_video: "1080P upgrade task is outside the OpenAI route",
+  flux3_image: "FLUX 3 is not mapped to an OpenAI image adapter",
+  kling_image: "Kling Image 4.0 is not mapped to an OpenAI image adapter",
+  minimax_h3_image: "MiniMax H3 Image is not mapped to an OpenAI image adapter",
+  ideogram_image:
+    "Ideogram generation routes are not mapped to OpenAI adapters",
+  muse_image: "Muse Image 2.0 is not mapped to an OpenAI image adapter",
+  image_upscaler:
+    "utility upscale workflow is not mapped to OpenAI image routes",
+  ltx_video: "LTX 2.5 is not mapped to an OpenAI video adapter",
+  pixverse_video:
+    "PixVerse V7 and V6 Max are not mapped to an OpenAI video adapter",
+  vidu_video: "Vidu Q4 is not mapped to an OpenAI video adapter",
+  magi_video: "MAGI-2 is not mapped to an OpenAI video adapter",
+  muse_video: "Muse Video 2.0 is not mapped to an OpenAI video adapter",
+  happywan_video: "HappyWan is not mapped to an OpenAI video adapter",
+  longcat_avatar: "avatar workflow requires image and audio contracts",
+  volcengine_lip_sync: "lip-sync workflow requires video and audio contracts",
+  wan_27_video: "Wan 2.7 Video modes are not mapped to an OpenAI video adapter",
+  kling_video_4: "Kling 4.x routes are not mapped to an OpenAI video adapter",
+  kling_o3_video: "Kling O3 routes are not mapped to an OpenAI video adapter",
+  kling_motion_control: "motion-control workflow is outside the OpenAI route",
+  kling_3_turbo_video:
+    "Kling 3.0 Turbo is not mapped to an OpenAI video adapter",
 };
 export const OPENAI_OPERATION_EXCLUSIONS: Readonly<
   Record<string, Readonly<Record<string, string>>>
